@@ -1,0 +1,1671 @@
+// Control de versión centralizado
+const APP_VERSION = "v3.3.0";
+const APP_BUILD = "Build 2026.11";
+const CACHE_KEY = "atenas_directory_cache_v1";
+const PINNED_KEY = "atenas_pinned_extensions_v1";
+const AUDIT_KEY = "atenas_audit_log_v1";
+const FONT_SIZE_KEY = "atenas_font_size_v1";
+
+// Credenciales reales de tu proyecto Firebase (directorio-corpoelec)
+const PROJECT_ID = "directorio-corpoelec";
+const API_KEY = "AIzaSyBDiAT1rFxGcVs6rVxAdF9DFNCViKUo71U";
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/extensiones`;
+
+let directoryData = [];
+let currentCentral = "VOIP";
+let currentStatus = "ALL";
+let currentDeptFilter = "";
+let searchQuery = "";
+let adminToken = null;
+let adminEmailLogged = "";
+let toastTimer = null;
+let pendingImportRows = [];
+let pendingDeleteId = null;
+let currentDeptMode = "CUSTOM";
+
+// Inyectar versión y compilación en la barra lateral
+const versionBadgeEl = document.getElementById("appVersionBadge");
+const buildNumberEl = document.getElementById("appBuildNumber");
+if (versionBadgeEl) versionBadgeEl.textContent = APP_VERSION;
+if (buildNumberEl) buildNumberEl.textContent = APP_BUILD;
+
+const listEl = document.getElementById("directoryList");
+const searchInput = document.getElementById("searchInput");
+const clearSearchBtn = document.getElementById("clearSearch");
+const cloudStatus = document.getElementById("cloudStatus");
+const segmentIndicator = document.getElementById("segmentIndicator");
+const userFabContainer = document.getElementById("userFabContainer");
+const btnUserRefresh = document.getElementById("btnUserRefresh");
+
+// =========================================================
+// CONTROL DE TAMAÑO DE TEXTO (ACCESIBILIDAD ADULTOS MAYORES)
+// =========================================================
+function applyFontSize(size, notify = false) {
+  const validSizes = ["normal", "large", "xlarge"];
+  const targetSize = validSizes.includes(size) ? size : "normal";
+
+  if (targetSize === "normal") {
+    document.documentElement.removeAttribute("data-font-size");
+  } else {
+    document.documentElement.setAttribute("data-font-size", targetSize);
+  }
+
+  document.querySelectorAll(".font-size-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.size === targetSize);
+  });
+
+  try {
+    localStorage.setItem(FONT_SIZE_KEY, targetSize);
+  } catch (e) {}
+
+  if (notify) {
+    const labels = {
+      normal: "Tamaño de texto: Normal",
+      large: "Tamaño de texto: Grande",
+      xlarge: "Tamaño de texto: Extra Grande"
+    };
+    showToast(labels[targetSize]);
+  }
+}
+
+const savedFontSize = localStorage.getItem(FONT_SIZE_KEY) || "normal";
+applyFontSize(savedFontSize, false);
+
+document.querySelectorAll(".font-size-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    applyFontSize(btn.dataset.size, true);
+  });
+});
+
+// =========================================================
+// BOTÓN DE OJITO AUTOMÁTICO EN TODOS LOS CAMPOS DE CONTRASEÑA
+// =========================================================
+function attachPasswordToggle(input) {
+  if (!input || input.dataset.eyeAttached === "1") return;
+  input.dataset.eyeAttached = "1";
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "password-field-wrap";
+  input.parentNode.insertBefore(wrapper, input);
+  wrapper.appendChild(input);
+
+  const toggleBtn = document.createElement("button");
+  toggleBtn.type = "button";
+  toggleBtn.className = "password-toggle-btn";
+  toggleBtn.setAttribute("aria-label", "Mostrar contraseña");
+
+  const eyeOpenSvg = `
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </svg>
+  `;
+  const eyeClosedSvg = `
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+      <line x1="1" y1="1" x2="23" y2="23"></line>
+    </svg>
+  `;
+
+  toggleBtn.innerHTML = eyeOpenSvg;
+
+  toggleBtn.addEventListener("click", () => {
+    const isHidden = input.type === "password";
+    input.type = isHidden ? "text" : "password";
+    toggleBtn.innerHTML = isHidden ? eyeClosedSvg : eyeOpenSvg;
+    toggleBtn.classList.toggle("visible", isHidden);
+    toggleBtn.setAttribute("aria-label", isHidden ? "Ocultar contraseña" : "Mostrar contraseña");
+  });
+
+  wrapper.appendChild(toggleBtn);
+}
+
+function initPasswordToggles() {
+  document.querySelectorAll('input[type="password"]').forEach(attachPasswordToggle);
+
+  const observer = new MutationObserver(mutations => {
+    mutations.forEach(m => {
+      m.addedNodes.forEach(node => {
+        if (node.nodeType !== 1) return;
+        if (node.matches && node.matches('input[type="password"]')) {
+          attachPasswordToggle(node);
+        } else if (node.querySelectorAll) {
+          node.querySelectorAll('input[type="password"]').forEach(attachPasswordToggle);
+        }
+      });
+    });
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+}
+
+initPasswordToggles();
+
+// Petición Fetch con tiempo límite (evita congelamientos en redes sin salida a internet)
+async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Notificación flotante estilo Dynamic Island
+function showToast(message) {
+  const toast = document.getElementById("iosToast");
+  const text = document.getElementById("iosToastText");
+  if (!toast || !text) return;
+  text.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2500);
+}
+
+window.copyExtension = function(extNumber) {
+  if (!extNumber) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(extNumber).catch(() => {});
+  }
+  showToast(`Extensión ${extNumber} copiada`);
+};
+
+function getStatus(item) {
+  const dept = (item.departamento || "").toUpperCase();
+  if (dept.includes("DISPONIBLE")) return "DISPONIBLE";
+  if (dept.includes("SIN CONECTOR") || dept.includes("SIN CONECTAR")) return "SIN_CONECTOR";
+  return "ASIGNADA";
+}
+
+function makeUniqueKey(tipo, extension) {
+  const cleanTipo = String(tipo || "VOIP").trim().toUpperCase();
+  const cleanExt = String(extension || "").trim().replace(/^0+/, "") || String(extension || "").trim();
+  return `${cleanTipo}::${cleanExt}`;
+}
+
+// =========================================================
+// RESALTADO DE TEXTO (SPOTLIGHT HIGHLIGHT SIN SENSIBILIDAD A TILDES)
+// =========================================================
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function normalizeSearchText(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function highlightMatch(text, query) {
+  const rawText = String(text || "");
+  const cleanQuery = normalizeSearchText(query).trim();
+  if (!cleanQuery) return escapeHtml(rawText);
+
+  const normText = normalizeSearchText(rawText);
+  let result = "";
+  let cursor = 0;
+  let matchIdx = normText.indexOf(cleanQuery, cursor);
+
+  while (matchIdx !== -1) {
+    result += escapeHtml(rawText.slice(cursor, matchIdx));
+    result += `<mark class="hl">${escapeHtml(rawText.slice(matchIdx, matchIdx + cleanQuery.length))}</mark>`;
+    cursor = matchIdx + cleanQuery.length;
+    matchIdx = normText.indexOf(cleanQuery, cursor);
+  }
+
+  result += escapeHtml(rawText.slice(cursor));
+  return result;
+}
+
+// =========================================================
+// EXTENSIONES FIJADAS / FAVORITOS (LOCALSTORAGE)
+// =========================================================
+function getPinnedKeys() {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function savePinnedKeys(keys) {
+  try {
+    localStorage.setItem(PINNED_KEY, JSON.stringify(keys));
+  } catch (e) {}
+}
+
+window.togglePinExtension = function(tipo, extension) {
+  const key = makeUniqueKey(tipo, extension);
+  let keys = getPinnedKeys();
+  if (keys.includes(key)) {
+    keys = keys.filter(k => k !== key);
+    showToast(`Ext. ${extension} quitada de destacadas`);
+  } else {
+    keys.unshift(key);
+    if (keys.length > 8) keys = keys.slice(0, 8);
+    showToast(`★ Ext. ${extension} fijada arriba`);
+  }
+  savePinnedKeys(keys);
+  renderPinnedSection();
+  renderList();
+};
+
+function renderPinnedSection() {
+  const section = document.getElementById("pinnedSection");
+  const strip = document.getElementById("pinnedStrip");
+  if (!section || !strip) return;
+
+  const keys = getPinnedKeys();
+  if (keys.length === 0 || directoryData.length === 0) {
+    section.style.display = "none";
+    return;
+  }
+
+  const pinnedItems = keys
+    .map(k => directoryData.find(d => makeUniqueKey(d.tipo, d.extension) === k))
+    .filter(item => item && (adminToken || getStatus(item) !== "SIN_CONECTOR"));
+
+  if (pinnedItems.length === 0) {
+    section.style.display = "none";
+    return;
+  }
+
+  section.style.display = "block";
+  strip.innerHTML = pinnedItems.map(item => `
+    <div class="pinned-card" onclick="copyExtension('${escapeHtml(item.extension)}')">
+      <div class="pinned-ext">
+        <span>${escapeHtml(item.extension)}</span>
+        <span class="pinned-star">★</span>
+      </div>
+      <div class="pinned-dept">${escapeHtml(item.departamento)}</div>
+    </div>
+  `).join("");
+}
+
+// =========================================================
+// ATAJOS INTELIGENTES POR GERENCIA / ÁREA
+// =========================================================
+function renderDeptShortcuts() {
+  const bar = document.getElementById("deptShortcutBar");
+  if (!bar) return;
+
+  const visibleData = adminToken
+    ? directoryData
+    : directoryData.filter(d => getStatus(d) !== "SIN_CONECTOR");
+
+  const counts = {};
+  visibleData.forEach(item => {
+    const status = getStatus(item);
+    if (status !== "ASIGNADA") return;
+    const cleanPrefix = (item.departamento || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[0-9\-_]+$/, "")
+      .trim();
+    if (cleanPrefix.length >= 3) {
+      counts[cleanPrefix] = (counts[cleanPrefix] || 0) + 1;
+    }
+  });
+
+  const topDepts = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name]) => name);
+
+  if (topDepts.length === 0) {
+    bar.style.display = "none";
+    return;
+  }
+
+  bar.style.display = "flex";
+  bar.innerHTML = topDepts.map(dept => {
+    const activeClass = currentDeptFilter === dept ? "active" : "";
+    return `<button type="button" class="dept-pill ${activeClass}" onclick="toggleDeptShortcut('${escapeHtml(dept)}')">${escapeHtml(dept)}</button>`;
+  }).join("");
+}
+
+window.toggleDeptShortcut = function(dept) {
+  currentDeptFilter = currentDeptFilter === dept ? "" : dept;
+  renderDeptShortcuts();
+  renderList(true);
+};
+
+// =========================================================
+// REGISTRO DE AUDITORÍA ADMINISTRATIVA
+// =========================================================
+function getAuditLog() {
+  try {
+    const raw = localStorage.getItem(AUDIT_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function logAuditAction(type, label, detail) {
+  const entries = getAuditLog();
+  const now = new Date();
+  const timeStr = now.toLocaleDateString("es-VE", { day: "2-digit", month: "short" }) +
+    " • " + now.toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" });
+
+  entries.unshift({
+    type,
+    label,
+    detail,
+    actor: adminEmailLogged || "Administrador",
+    time: timeStr
+  });
+
+  try {
+    localStorage.setItem(AUDIT_KEY, JSON.stringify(entries.slice(0, 60)));
+  } catch (e) {}
+  updateAuditBadge();
+}
+
+function updateAuditBadge() {
+  const badge = document.getElementById("auditCountBadge");
+  if (badge) badge.textContent = getAuditLog().length;
+}
+
+// =========================================================
+// CONTADORES Y ESTADÍSTICAS
+// =========================================================
+function updateCounts() {
+  const visibleData = adminToken
+    ? directoryData
+    : directoryData.filter(d => getStatus(d) !== "SIN_CONECTOR");
+
+  document.getElementById("count-voip").textContent = visibleData.filter(d => d.tipo === "VOIP").length;
+  document.getElementById("count-bp250").textContent = visibleData.filter(d => d.tipo === "BP250").length;
+  document.getElementById("count-all").textContent = visibleData.length;
+  updateAdminStats();
+}
+
+function updateAdminStats() {
+  const statsSection = document.getElementById("adminStatsSection");
+  if (!statsSection) return;
+
+  if (!adminToken) {
+    statsSection.style.display = "none";
+    return;
+  }
+
+  statsSection.style.display = "block";
+  updateAuditBadge();
+
+  const scopeData = currentCentral === "ALL"
+    ? directoryData
+    : directoryData.filter(d => d.tipo === currentCentral);
+
+  const total = scopeData.length;
+  const assigned = scopeData.filter(d => getStatus(d) === "ASIGNADA").length;
+  const available = scopeData.filter(d => getStatus(d) === "DISPONIBLE").length;
+  const noConnector = scopeData.filter(d => getStatus(d) === "SIN_CONECTOR").length;
+  const pct = total > 0 ? Math.round((assigned / total) * 100) : 0;
+
+  document.getElementById("statOccupancyPct").textContent = `${pct}%`;
+  document.getElementById("statOccupancyBar").style.width = `${pct}%`;
+  document.getElementById("statAssigned").textContent = assigned;
+  document.getElementById("statAvailable").textContent = available;
+  document.getElementById("statNoConnector").textContent = noConnector;
+}
+
+function loadFromOfflineCache(keepBadge = false) {
+  const cachedRaw = localStorage.getItem(CACHE_KEY);
+  if (!cachedRaw) return false;
+  try {
+    const cached = JSON.parse(cachedRaw);
+    if (Array.isArray(cached.items) && cached.items.length > 0) {
+      directoryData = cached.items;
+      if (!keepBadge) {
+        cloudStatus.textContent = "Modo Offline";
+        cloudStatus.className = "cloud-badge offline";
+      }
+      updateCounts();
+      renderDeptShortcuts();
+      renderPinnedSection();
+      renderList(true);
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function renderOfflineEmptyState() {
+  listEl.innerHTML = `
+    <div class="offline-empty-box">
+      <div class="offline-empty-icon">📡</div>
+      <h3>Sin conexión con el servidor</h3>
+      <p>Tu dispositivo está conectado a una red sin salida a internet y aún no hay datos guardados en caché local.</p>
+      <button type="button" class="btn-primary retry-conn-btn" onclick="cargarDesdeFirebase(true)">Reintentar conexión</button>
+    </div>
+  `;
+}
+
+// 1. Obtener registros desde Firestore con carga instantánea desde caché y timeout de reconexión
+async function cargarDesdeFirebase(manualTrigger = false) {
+  const hasCache = directoryData.length > 0 || loadFromOfflineCache(true);
+
+  if (!navigator.onLine) {
+    if (hasCache) {
+      cloudStatus.textContent = "Modo Offline";
+      cloudStatus.className = "cloud-badge offline";
+      if (manualTrigger) showToast("Sin red • Modo Offline activo");
+    } else {
+      cloudStatus.textContent = "Sin red";
+      cloudStatus.className = "cloud-badge error";
+      renderOfflineEmptyState();
+    }
+    return;
+  }
+
+  cloudStatus.textContent = "Reconectando...";
+  cloudStatus.className = "cloud-badge reconnecting";
+  if (btnUserRefresh) btnUserRefresh.classList.add("spinning");
+
+  if (!hasCache) {
+    listEl.innerHTML = `
+      <div class="reconnecting-banner">
+        <span class="reconnect-spinner"></span>
+        <span>Conectando con servidor CORPOELEC...</span>
+      </div>
+      <div class="skeleton-card"><div class="skel-icon"></div><div class="skel-lines"><div class="skel-line w-40"></div><div class="skel-line w-75"></div><div class="skel-line w-55"></div></div></div>
+      <div class="skeleton-card"><div class="skel-icon"></div><div class="skel-lines"><div class="skel-line w-40"></div><div class="skel-line w-80"></div><div class="skel-line w-50"></div></div></div>
+      <div class="skeleton-card"><div class="skel-icon"></div><div class="skel-lines"><div class="skel-line w-40"></div><div class="skel-line w-70"></div><div class="skel-line w-60"></div></div></div>
+    `;
+  }
+
+  try {
+    const res = await fetchWithTimeout(`${FIRESTORE_BASE}?pageSize=500`, {}, 4500);
+    const data = await res.json();
+
+    if (data.error) {
+      throw new Error(data.error.message);
+    }
+
+    directoryData = (data.documents || []).map(doc => {
+      const f = doc.fields || {};
+      return {
+        id: doc.name.split("/").pop(),
+        extension: f.extension?.stringValue || "",
+        departamento: f.departamento?.stringValue || "SIN DEPARTAMENTO",
+        usuario: f.usuario?.stringValue || "Sin asignar",
+        tipo: f.tipo?.stringValue || "VOIP"
+      };
+    });
+
+    directoryData.sort((a, b) => a.extension.localeCompare(b.extension, undefined, { numeric: true }));
+
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        updatedAt: Date.now(),
+        items: directoryData
+      }));
+    } catch (e) {}
+
+    cloudStatus.textContent = "En línea";
+    cloudStatus.className = "cloud-badge";
+    updateCounts();
+    renderDeptShortcuts();
+    renderPinnedSection();
+    renderList(true);
+
+    if (manualTrigger) {
+      showToast("Directorio actualizado");
+    }
+  } catch (err) {
+    if (directoryData.length > 0 || loadFromOfflineCache(false)) {
+      cloudStatus.textContent = "Modo Offline";
+      cloudStatus.className = "cloud-badge offline";
+      showToast("Sin salida a internet • Modo Offline");
+    } else {
+      cloudStatus.textContent = "Sin internet";
+      cloudStatus.className = "cloud-badge error";
+      renderOfflineEmptyState();
+      if (manualTrigger) showToast("No se pudo conectar con el servidor");
+    }
+  } finally {
+    if (btnUserRefresh) btnUserRefresh.classList.remove("spinning");
+  }
+}
+
+if (btnUserRefresh) {
+  btnUserRefresh.addEventListener("click", () => {
+    cargarDesdeFirebase(true);
+  });
+}
+
+window.addEventListener("offline", () => {
+  if (directoryData.length > 0 || loadFromOfflineCache()) {
+    cloudStatus.textContent = "Modo Offline";
+    cloudStatus.className = "cloud-badge offline";
+    showToast("Conexión perdida • Modo Offline activo");
+  } else {
+    cloudStatus.textContent = "Sin red";
+    cloudStatus.className = "cloud-badge error";
+    renderOfflineEmptyState();
+  }
+});
+
+window.addEventListener("online", () => {
+  showToast("Red detectada • Reconectando...");
+  cargarDesdeFirebase();
+});
+
+// =========================================================
+// RENDERIZADO FLUIDO CON SWIPE GESTURES & HIGHLIGHT
+// =========================================================
+function renderList(resetScroll = false) {
+  const pinnedKeys = getPinnedKeys();
+
+  if (resetScroll && listEl) {
+    listEl.scrollTop = 0;
+  }
+
+  const filtered = directoryData.filter(item => {
+    const status = getStatus(item);
+    if (!adminToken && status === "SIN_CONECTOR") return false;
+
+    const matchCentral = currentCentral === "ALL" || item.tipo === currentCentral;
+    const matchStatus = currentStatus === "ALL" || status === currentStatus;
+    const matchDept = !currentDeptFilter || (item.departamento || "").toUpperCase().startsWith(currentDeptFilter);
+
+    const q = normalizeSearchText(searchQuery).trim();
+    const matchSearch =
+      !q ||
+      normalizeSearchText(item.extension).includes(q) ||
+      normalizeSearchText(item.departamento).includes(q) ||
+      normalizeSearchText(item.usuario).includes(q);
+    return matchCentral && matchStatus && matchDept && matchSearch;
+  });
+
+  if (directoryData.length === 0) {
+    listEl.innerHTML = `<div style="text-align:center;color:var(--text-secondary);margin-top:48px;font-size:13px;padding:0 20px;">
+      <p><b>Base de datos conectada y vacía.</b></p>
+      <p style="margin-top:8px;">Abre el menú lateral (☰) e inicia sesión como Administrador para agregar o importar extensiones.</p>
+    </div>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<p style="text-align:center;color:var(--text-secondary);margin-top:48px;font-size:13px;">No se encontraron extensiones con ese filtro.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(item => {
+    const status = getStatus(item);
+    let cardClass = "";
+    let pillClass = "pill-asignada";
+    let pillText = "Asignada";
+
+    if (status === "DISPONIBLE") {
+      cardClass = "status-disponible";
+      pillClass = "pill-disponible";
+      pillText = "Disponible";
+    } else if (status === "SIN_CONECTOR") {
+      cardClass = "status-sin-conector";
+      pillClass = "pill-sin-conector";
+      pillText = "Sin Conector";
+    }
+
+    const isPinned = pinnedKeys.includes(makeUniqueKey(item.tipo, item.extension));
+
+    return `
+      <div class="swipe-wrapper">
+        <div class="swipe-bg-left">✓ Copiar Ext.</div>
+        ${adminToken ? `
+          <div class="swipe-bg-right">
+            <button type="button" class="swipe-action-pill edit" onclick="openEditModal('${item.id}')">Editar</button>
+            <button type="button" class="swipe-action-pill del" onclick="openDeleteModal('${item.id}')">Borrar</button>
+          </div>
+        ` : ""}
+        <div class="ext-card ${cardClass}" data-ext="${escapeHtml(item.extension)}" data-id="${item.id}">
+          <div class="phone-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+            </svg>
+          </div>
+          <div class="ext-info">
+            <div class="ext-top-row">
+              <span class="ext-number">EXT. ${highlightMatch(item.extension || "S/N", searchQuery)} • ${item.tipo}</span>
+              <span class="status-pill ${pillClass}">${pillText}</span>
+            </div>
+            <div class="ext-dept">${highlightMatch(item.departamento, searchQuery)}</div>
+            <div class="ext-user">${highlightMatch(item.usuario, searchQuery)}</div>
+          </div>
+          <div class="card-right-controls" onclick="event.stopPropagation()">
+            <button type="button" class="star-btn ${isPinned ? "pinned" : ""}" onclick="togglePinExtension('${item.tipo}', '${escapeHtml(item.extension)}')" aria-label="Fijar extensión">
+              ${isPinned ? "★" : "☆"}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  attachSwipeHandlers();
+}
+
+function attachSwipeHandlers() {
+  document.querySelectorAll(".ext-card").forEach(card => {
+    let startX = 0;
+    let startY = 0;
+    let currentX = 0;
+    let isSwiping = false;
+    let moved = false;
+
+    card.addEventListener("touchstart", e => {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      currentX = 0;
+      isSwiping = true;
+      moved = false;
+      card.classList.add("swiping");
+    }, { passive: true });
+
+    card.addEventListener("touchmove", e => {
+      if (!isSwiping) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dx) < 12) {
+        isSwiping = false;
+        card.classList.remove("swiping");
+        card.style.transform = "";
+        return;
+      }
+
+      moved = true;
+      const maxLeft = adminToken ? -136 : 0;
+      const maxRight = 95;
+      currentX = Math.max(maxLeft, Math.min(maxRight, dx));
+      card.style.transform = `translateX(${currentX}px)`;
+    }, { passive: true });
+
+    card.addEventListener("touchend", () => {
+      card.classList.remove("swiping");
+      if (!isSwiping) return;
+      isSwiping = false;
+
+      if (currentX > 65) {
+        copyExtension(card.dataset.ext);
+        card.style.transform = "translateX(0px)";
+      } else if (adminToken && currentX < -65) {
+        card.style.transform = "translateX(-132px)";
+      } else {
+        card.style.transform = "translateX(0px)";
+      }
+    });
+
+    card.addEventListener("click", () => {
+      if (moved) return;
+      if (card.style.transform && card.style.transform !== "translateX(0px)") {
+        card.style.transform = "translateX(0px)";
+        return;
+      }
+      copyExtension(card.dataset.ext);
+    });
+  });
+}
+
+searchInput.addEventListener("input", e => {
+  searchQuery = e.target.value;
+  clearSearchBtn.style.display = searchQuery ? "flex" : "none";
+  renderList(true);
+});
+
+clearSearchBtn.addEventListener("click", () => {
+  searchInput.value = "";
+  searchQuery = "";
+  clearSearchBtn.style.display = "none";
+  renderList(true);
+});
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    const index = Number(tab.dataset.index || 0);
+    if (segmentIndicator) {
+      segmentIndicator.style.transform = `translateX(${index * 100}%)`;
+    }
+    currentCentral = tab.dataset.central;
+    updateAdminStats();
+    renderList(true);
+  });
+});
+
+document.querySelectorAll(".chip").forEach(chip => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+    chip.classList.add("active");
+    currentStatus = chip.dataset.status;
+    renderList(true);
+  });
+});
+
+// Control de Barra Lateral (Drawer) y Modo Oscuro
+const openDrawerBtn = document.getElementById("openDrawerBtn");
+const closeDrawerBtn = document.getElementById("closeDrawerBtn");
+const sideDrawer = document.getElementById("sideDrawer");
+const drawerOverlay = document.getElementById("drawerOverlay");
+const darkModeToggle = document.getElementById("darkModeToggle");
+
+function openDrawer() {
+  closeFabMenu();
+  updateAdminStats();
+  sideDrawer.classList.add("open");
+  drawerOverlay.classList.add("active");
+}
+
+function closeDrawer() {
+  sideDrawer.classList.remove("open");
+  drawerOverlay.classList.remove("active");
+}
+
+if (openDrawerBtn) openDrawerBtn.addEventListener("click", openDrawer);
+if (closeDrawerBtn) closeDrawerBtn.addEventListener("click", closeDrawer);
+if (drawerOverlay) drawerOverlay.addEventListener("click", closeDrawer);
+
+const savedTheme = localStorage.getItem("atenas_theme");
+if (savedTheme === "dark") {
+  document.documentElement.setAttribute("data-theme", "dark");
+  if (darkModeToggle) darkModeToggle.checked = true;
+}
+
+if (darkModeToggle) {
+  darkModeToggle.addEventListener("change", (e) => {
+    if (e.target.checked) {
+      document.documentElement.setAttribute("data-theme", "dark");
+      localStorage.setItem("atenas_theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+      localStorage.setItem("atenas_theme", "light");
+    }
+  });
+}
+
+// Modales Legales
+const legalModal = document.getElementById("legalModal");
+const legalModalTitle = document.getElementById("legalModalTitle");
+const legalModalBody = document.getElementById("legalModalBody");
+
+document.getElementById("openPrivacyBtn").addEventListener("click", () => {
+  closeDrawer();
+  legalModalTitle.textContent = "Política de Privacidad";
+  legalModalBody.innerHTML = `
+    <p><strong>1. Alcance Institucional:</strong> ATENAS es una herramienta de consulta interna desarrollada para optimizar la comunicación operativa de CORPOELEC Región Falcón.</p>
+    <p><strong>2. Tratamiento de Datos:</strong> La información mostrada corresponde exclusivamente a extensiones telefónicas institucionales (VoIP y BP250), departamentos y asignaciones de cargo autorizadas por el área de Telecomunicaciones (ATIT).</p>
+    <p><strong>3. Seguridad y Almacenamiento:</strong> Los registros se sincronizan mediante conexión cifrada con Cloud Firestore y respaldo local en el dispositivo para consulta sin conexión.</p>
+  `;
+  legalModal.style.display = "flex";
+});
+
+document.getElementById("openTermsBtn").addEventListener("click", () => {
+  closeDrawer();
+  legalModalTitle.textContent = "Aviso Legal y Condiciones";
+  legalModalBody.innerHTML = `
+    <p><strong>1. Uso Autorizado:</strong> El acceso y consulta del directorio está destinado al personal activo y autorizado de CORPOELEC Falcón para fines estrictamente laborales y de soporte técnico.</p>
+    <p><strong>2. Modificación de Registros:</strong> La creación, edición o eliminación de extensiones está restringida exclusivamente al personal administrador debidamente autenticado.</p>
+    <p><strong>3. Propiedad del Desarrollo:</strong> Proyecto desarrollado bajo estándares de ingeniería de sistemas para la gestión de telecomunicaciones internas (${APP_VERSION}).</p>
+  `;
+  legalModal.style.display = "flex";
+});
+
+document.getElementById("closeLegalModal").addEventListener("click", () => {
+  legalModal.style.display = "none";
+});
+
+// =========================================================
+// MODAL DE HISTORIAL DE AUDITORÍA (SOLO ADMIN)
+// =========================================================
+const auditModal = document.getElementById("auditModal");
+const auditListContainer = document.getElementById("auditListContainer");
+
+document.getElementById("btnOpenAudit").addEventListener("click", () => {
+  closeDrawer();
+  const logs = getAuditLog();
+  if (logs.length === 0) {
+    auditListContainer.innerHTML = `<p style="text-align:center;color:var(--text-secondary);padding:24px 0;font-size:12.5px;">Aún no hay movimientos registrados.</p>`;
+  } else {
+    auditListContainer.innerHTML = logs.map(entry => `
+      <div class="audit-entry">
+        <div class="audit-entry-top">
+          <span class="audit-tag ${entry.type}">${escapeHtml(entry.label)}</span>
+          <span class="audit-time">${escapeHtml(entry.time)}</span>
+        </div>
+        <div class="audit-detail">${escapeHtml(entry.detail)}</div>
+        <div class="audit-actor">Por: ${escapeHtml(entry.actor)}</div>
+      </div>
+    `).join("");
+  }
+  auditModal.style.display = "flex";
+});
+
+document.getElementById("clearAuditBtn").addEventListener("click", () => {
+  localStorage.removeItem(AUDIT_KEY);
+  updateAuditBadge();
+  auditListContainer.innerHTML = `<p style="text-align:center;color:var(--text-secondary);padding:24px 0;font-size:12.5px;">Historial limpiado.</p>`;
+  showToast("Historial de auditoría limpiado");
+});
+
+document.getElementById("closeAuditModal").addEventListener("click", () => {
+  auditModal.style.display = "none";
+});
+
+// =========================================================
+// VACIAR TODA LA BASE DE DATOS (CON RE-AUTENTICACIÓN OBLIGATORIA)
+// =========================================================
+const wipeDbModal = document.getElementById("wipeDbModal");
+const wipeDbSummary = document.getElementById("wipeDbSummary");
+const wipeAdminEmailDisplay = document.getElementById("wipeAdminEmailDisplay");
+const wipeConfirmPassword = document.getElementById("wipeConfirmPassword");
+const confirmWipeDbBtn = document.getElementById("confirmWipeDb");
+const cancelWipeDbBtn = document.getElementById("cancelWipeDb");
+
+document.getElementById("btnOpenWipeDb").addEventListener("click", () => {
+  if (!adminToken || !adminEmailLogged) {
+    return alert("Debes tener sesión activa de Administrador.");
+  }
+  if (directoryData.length === 0) {
+    closeDrawer();
+    return showToast("La base de datos ya está vacía");
+  }
+
+  closeDrawer();
+  wipeAdminEmailDisplay.textContent = adminEmailLogged;
+  wipeDbSummary.innerHTML = `Estás a punto de eliminar <b>${directoryData.length} registros</b> de Firebase Firestore. Ingresa tu contraseña para confirmar.`;
+  wipeConfirmPassword.value = "";
+  resetPasswordVisibility(wipeDbModal);
+  confirmWipeDbBtn.textContent = "Borrar Todo";
+  confirmWipeDbBtn.disabled = false;
+  cancelWipeDbBtn.disabled = false;
+  wipeDbModal.style.display = "flex";
+});
+
+cancelWipeDbBtn.addEventListener("click", () => {
+  wipeConfirmPassword.value = "";
+  resetPasswordVisibility(wipeDbModal);
+  wipeDbModal.style.display = "none";
+});
+
+confirmWipeDbBtn.addEventListener("click", async () => {
+  const password = wipeConfirmPassword.value.trim();
+  if (!password) {
+    return alert("Debes escribir tu contraseña de administrador para confirmar.");
+  }
+  if (!navigator.onLine) {
+    return alert("Necesitas conexión a internet para vaciar la base de datos en Firebase.");
+  }
+
+  confirmWipeDbBtn.disabled = true;
+  cancelWipeDbBtn.disabled = true;
+  confirmWipeDbBtn.textContent = "Verificando clave...";
+
+  try {
+    // 1. Re-autenticación obligatoria contra Firebase Auth
+    const authRes = await fetchWithTimeout(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${API_KEY}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: adminEmailLogged,
+        password,
+        returnSecureToken: true
+      })
+    }, 6000);
+    const authData = await authRes.json();
+
+    if (!authData.idToken) {
+      alert("Contraseña incorrecta. Operación cancelada.");
+      return;
+    }
+
+    adminToken = authData.idToken;
+
+    // 2. Obtener lista actualizada de documentos en Firestore
+    confirmWipeDbBtn.textContent = "Consultando registros...";
+    const listRes = await fetchWithTimeout(`${FIRESTORE_BASE}?pageSize=1000`, {}, 6000);
+    const listData = await listRes.json();
+    const docs = listData.documents || [];
+
+    if (docs.length === 0) {
+      wipeDbModal.style.display = "none";
+      localStorage.removeItem(CACHE_KEY);
+      directoryData = [];
+      updateCounts();
+      renderDeptShortcuts();
+      renderPinnedSection();
+      renderList(true);
+      showToast("La base de datos ya estaba vacía");
+      return;
+    }
+
+    // 3. Eliminar todos los documentos de Firestore
+    let deletedCount = 0;
+    let errorCount = 0;
+
+    for (let i = 0; i < docs.length; i++) {
+      const docId = docs[i].name.split("/").pop();
+      confirmWipeDbBtn.textContent = `Borrando ${i + 1} de ${docs.length}...`;
+
+      try {
+        const delRes = await fetchWithTimeout(`${FIRESTORE_BASE}/${docId}`, {
+          method: "DELETE",
+          headers: { "Authorization": `Bearer ${adminToken}` }
+        }, 6000);
+
+        if (delRes.ok) deletedCount++;
+        else errorCount++;
+      } catch (e) {
+        errorCount++;
+      }
+    }
+
+    logAuditAction(
+      "delete",
+      "VACIADO DE BASE DE DATOS",
+      `${deletedCount} registros eliminados de Firebase`
+    );
+
+    localStorage.removeItem(CACHE_KEY);
+    wipeConfirmPassword.value = "";
+    resetPasswordVisibility(wipeDbModal);
+    wipeDbModal.style.display = "none";
+    await cargarDesdeFirebase();
+
+    if (errorCount === 0) {
+      showToast(`Base de datos vaciada (${deletedCount} eliminados)`);
+    } else {
+      alert(`Proceso finalizado: ${deletedCount} eliminados, ${errorCount} con error.`);
+    }
+  } catch (err) {
+    alert("Error de conexión con Firebase al verificar o borrar registros.");
+  } finally {
+    confirmWipeDbBtn.textContent = "Borrar Todo";
+    confirmWipeDbBtn.disabled = false;
+    cancelWipeDbBtn.disabled = false;
+  }
+});
+
+// =========================================================
+// CONTROL DEL BOTÓN FLOTANTE DESPLEGABLE (FAB SPEED DIAL)
+// =========================================================
+const adminFabContainer = document.getElementById("adminFabContainer");
+const fabMainBtn = document.getElementById("fabMainBtn");
+const fabBackdrop = document.getElementById("fabBackdrop");
+
+function toggleFabMenu() {
+  if (!adminFabContainer) return;
+  const isOpen = adminFabContainer.classList.toggle("open");
+  if (fabBackdrop) fabBackdrop.classList.toggle("active", isOpen);
+}
+
+function closeFabMenu() {
+  if (adminFabContainer) adminFabContainer.classList.remove("open");
+  if (fabBackdrop) fabBackdrop.classList.remove("active");
+}
+
+if (fabMainBtn) fabMainBtn.addEventListener("click", toggleFabMenu);
+if (fabBackdrop) fabBackdrop.addEventListener("click", closeFabMenu);
+
+// 2. Autenticación Administrador con Firebase Auth REST API
+const adminToggleBtn = document.getElementById("adminToggleBtn");
+const loginModal = document.getElementById("loginModal");
+const chipSinConector = document.getElementById("chipSinConector");
+
+function syncAdminUIState() {
+  closeFabMenu();
+  if (adminToken) {
+    if (userFabContainer) userFabContainer.style.display = "none";
+    if (adminFabContainer) adminFabContainer.style.display = "flex";
+    if (chipSinConector) chipSinConector.style.display = "inline-flex";
+    adminToggleBtn.innerHTML = "<span>🔓 Cerrar Sesión Admin</span>";
+    adminToggleBtn.classList.add("logged-in");
+  } else {
+    if (adminFabContainer) adminFabContainer.style.display = "none";
+    if (userFabContainer) userFabContainer.style.display = "flex";
+    if (chipSinConector) chipSinConector.style.display = "none";
+    if (currentStatus === "SIN_CONECTOR") {
+      currentStatus = "ALL";
+      document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      const allChip = document.querySelector('.chip[data-status="ALL"]');
+      if (allChip) allChip.classList.add("active");
+    }
+    adminToggleBtn.innerHTML = "<span>🔒 Acceso Administrador</span>";
+    adminToggleBtn.classList.remove("logged-in");
+  }
+  updateCounts();
+  renderDeptShortcuts();
+  renderPinnedSection();
+  renderList(true);
+}
+
+function resetPasswordVisibility(modalEl) {
+  if (!modalEl) return;
+  modalEl.querySelectorAll(".password-field-wrap input").forEach(inp => {
+    inp.type = "password";
+    const btn = inp.parentNode.querySelector(".password-toggle-btn");
+    if (btn) {
+      btn.classList.remove("visible");
+      btn.innerHTML = `
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      `;
+    }
+  });
+}
+
+adminToggleBtn.addEventListener("click", () => {
+  closeDrawer();
+  if (adminToken) {
+    adminToken = null;
+    adminEmailLogged = "";
+    syncAdminUIState();
+    showToast("Sesión de administrador cerrada");
+  } else {
+    resetPasswordVisibility(loginModal);
+    loginModal.style.display = "flex";
+  }
+});
+
+document.getElementById("cancelLogin").addEventListener("click", () => {
+  resetPasswordVisibility(loginModal);
+  loginModal.style.display = "none";
+});
+
+document.getElementById("confirmLogin").addEventListener("click", async () => {
+  const email = document.getElementById("adminEmail").value.trim();
+  const password = document.getElementById("adminPassword").value.trim();
+  if (!email || !password) return alert("Ingresa correo y contraseña.");
+
+  const btn = document.getElementById("confirmLogin");
+  btn.textContent = "Verificando...";
+  btn.disabled = true;
+
+  try {
+    const res = await fetchWithTimeout(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${API_KEY}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, returnSecureToken: true })
+    }, 6000);
+    const data = await res.json();
+
+    if (data.idToken) {
+      adminToken = data.idToken;
+      adminEmailLogged = email;
+      resetPasswordVisibility(loginModal);
+      loginModal.style.display = "none";
+      document.getElementById("adminPassword").value = "";
+      syncAdminUIState();
+      showToast("Modo Administrador activo");
+    } else {
+      alert("Error de acceso: " + (data.error?.message || "Credenciales inválidas"));
+    }
+  } catch (err) {
+    alert("Sin salida a internet para autenticar en el servidor.");
+  } finally {
+    btn.textContent = "Continuar";
+    btn.disabled = false;
+  }
+});
+
+// 3. Crear, Editar y Eliminar en Firestore (Con selector de 3 opciones de Departamento)
+const editModal = document.getElementById("editModal");
+const customDeptWrap = document.getElementById("customDeptWrap");
+const editDepartamentoInput = document.getElementById("editDepartamento");
+
+function setDeptMode(mode, customValue = "") {
+  currentDeptMode = mode;
+  document.querySelectorAll(".dept-mode-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+
+  if (mode === "CUSTOM") {
+    customDeptWrap.style.display = "flex";
+    editDepartamentoInput.value = customValue;
+  } else {
+    customDeptWrap.style.display = "none";
+    editDepartamentoInput.value = "";
+  }
+}
+
+document.querySelectorAll(".dept-mode-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    setDeptMode(btn.dataset.mode, editDepartamentoInput.value);
+    if (btn.dataset.mode === "CUSTOM") {
+      editDepartamentoInput.focus();
+    }
+  });
+});
+
+document.getElementById("btnAddNew").addEventListener("click", () => {
+  closeFabMenu();
+  document.getElementById("editModalTitle").textContent = "Nueva Extensión";
+  document.getElementById("editId").value = "";
+  document.getElementById("editTipo").value = currentCentral === "ALL" ? "VOIP" : currentCentral;
+  document.getElementById("editExtension").value = "";
+  document.getElementById("editUsuario").value = "";
+  setDeptMode("DISPONIBLE");
+  editModal.style.display = "flex";
+});
+
+window.openEditModal = function(id) {
+  closeFabMenu();
+  const item = directoryData.find(d => d.id === id);
+  if (!item) return;
+  document.getElementById("editModalTitle").textContent = "Editar Extensión";
+  document.getElementById("editId").value = item.id;
+  document.getElementById("editTipo").value = item.tipo;
+  document.getElementById("editExtension").value = item.extension;
+  document.getElementById("editUsuario").value = item.usuario;
+
+  const upperDept = (item.departamento || "").trim().toUpperCase();
+  if (upperDept === "DISPONIBLE") {
+    setDeptMode("DISPONIBLE");
+  } else if (upperDept === "SIN CONECTOR" || upperDept === "SIN CONECTAR") {
+    setDeptMode("SIN_CONECTOR");
+  } else {
+    setDeptMode("CUSTOM", item.departamento || "");
+  }
+
+  editModal.style.display = "flex";
+};
+
+document.getElementById("cancelEdit").addEventListener("click", () => {
+  editModal.style.display = "none";
+});
+
+document.getElementById("saveEdit").addEventListener("click", async () => {
+  let id = document.getElementById("editId").value;
+  const tipo = document.getElementById("editTipo").value;
+  const extension = document.getElementById("editExtension").value.trim();
+
+  let departamento = "";
+  if (currentDeptMode === "DISPONIBLE") {
+    departamento = "DISPONIBLE";
+  } else if (currentDeptMode === "SIN_CONECTOR") {
+    departamento = "SIN CONECTOR";
+  } else {
+    departamento = editDepartamentoInput.value.trim();
+  }
+
+  const usuario = document.getElementById("editUsuario").value.trim() || "Sin personal asignado";
+
+  if (!extension) return alert("Ingresa el número de extensión.");
+  if (!departamento) return alert("Escribe el nombre del departamento personalizado.");
+
+  if (!id) {
+    const duplicate = directoryData.find(
+      d => makeUniqueKey(d.tipo, d.extension) === makeUniqueKey(tipo, extension)
+    );
+    if (duplicate) {
+      id = duplicate.id;
+    }
+  }
+
+  const btn = document.getElementById("saveEdit");
+  btn.textContent = "Guardando...";
+  btn.disabled = true;
+
+  const url = id ? `${FIRESTORE_BASE}/${id}` : FIRESTORE_BASE;
+  const payload = {
+    fields: {
+      extension: { stringValue: extension },
+      departamento: { stringValue: departamento },
+      usuario: { stringValue: usuario },
+      tipo: { stringValue: tipo }
+    }
+  };
+
+  try {
+    const res = await fetchWithTimeout(url, {
+      method: id ? "PATCH" : "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify(payload)
+    }, 6000);
+
+    if (!res.ok) {
+      const errData = await res.json();
+      alert("Error al guardar: " + (errData.error?.message || res.statusText));
+    } else {
+      logAuditAction(
+        id ? "update" : "create",
+        id ? "ACTUALIZACIÓN" : "NUEVO REGISTRO",
+        `Ext. ${extension} (${tipo}) → ${departamento}`
+      );
+      editModal.style.display = "none";
+      showToast(id ? "Extensión actualizada" : "Extensión guardada");
+      await cargarDesdeFirebase();
+    }
+  } catch (err) {
+    alert("Error de conexión con Firestore. Verifica tu salida a internet.");
+  } finally {
+    btn.textContent = "Guardar";
+    btn.disabled = false;
+  }
+});
+
+// Modal Estilizado para Confirmar Eliminación
+const deleteModal = document.getElementById("deleteModal");
+const deleteTargetPreview = document.getElementById("deleteTargetPreview");
+const confirmDeleteBtn = document.getElementById("confirmDelete");
+
+window.openDeleteModal = function(id) {
+  closeFabMenu();
+  const item = directoryData.find(d => d.id === id);
+  if (!item) return;
+  pendingDeleteId = id;
+  deleteTargetPreview.innerHTML = `
+    <span class="delete-target-ext">EXT. ${escapeHtml(item.extension || "S/N")} • ${item.tipo}</span>
+    <span class="delete-target-dept">${escapeHtml(item.departamento)}</span>
+    <span class="delete-target-user">${escapeHtml(item.usuario)}</span>
+  `;
+  confirmDeleteBtn.textContent = "Eliminar";
+  confirmDeleteBtn.disabled = false;
+  deleteModal.style.display = "flex";
+};
+
+document.getElementById("cancelDelete").addEventListener("click", () => {
+  pendingDeleteId = null;
+  deleteModal.style.display = "none";
+});
+
+confirmDeleteBtn.addEventListener("click", async () => {
+  if (!pendingDeleteId) return;
+  const targetItem = directoryData.find(d => d.id === pendingDeleteId);
+  confirmDeleteBtn.textContent = "Eliminando...";
+  confirmDeleteBtn.disabled = true;
+
+  try {
+    const res = await fetchWithTimeout(`${FIRESTORE_BASE}/${pendingDeleteId}`, {
+      method: "DELETE",
+      headers: { "Authorization": `Bearer ${adminToken}` }
+    }, 6000);
+    if (res.ok) {
+      if (targetItem) {
+        logAuditAction(
+          "delete",
+          "ELIMINACIÓN",
+          `Ext. ${targetItem.extension} (${targetItem.tipo}) — ${targetItem.departamento}`
+        );
+      }
+      deleteModal.style.display = "none";
+      pendingDeleteId = null;
+      showToast("Extensión eliminada");
+      await cargarDesdeFirebase();
+    } else {
+      alert("No se pudo eliminar el registro.");
+    }
+  } catch (err) {
+    alert("Error de red al eliminar. Verifica tu salida a internet.");
+  } finally {
+    confirmDeleteBtn.textContent = "Eliminar";
+    confirmDeleteBtn.disabled = false;
+  }
+});
+
+document.getElementById("btnRefreshCloud").addEventListener("click", async () => {
+  closeFabMenu();
+  await cargarDesdeFirebase(true);
+});
+
+// =========================================================
+// 4. EXPORTAR BASE DE DATOS (EXCEL .XLSX POR HOJAS Y .CSV)
+// =========================================================
+const exportModal = document.getElementById("exportModal");
+
+document.getElementById("btnOpenExport").addEventListener("click", () => {
+  closeFabMenu();
+  exportModal.style.display = "flex";
+});
+
+document.getElementById("cancelExport").addEventListener("click", () => {
+  exportModal.style.display = "none";
+});
+
+document.getElementById("btnDoExportXLSX").addEventListener("click", () => {
+  if (typeof XLSX === "undefined") {
+    return alert("No se pudo cargar el generador de Excel. Verifica tu conexión a internet.");
+  }
+
+  const voipRows = directoryData
+    .filter(d => d.tipo === "VOIP")
+    .map(d => ({
+      Extension: d.extension,
+      Departamento: d.departamento,
+      Usuario: d.usuario
+    }));
+
+  const bp250Rows = directoryData
+    .filter(d => d.tipo === "BP250")
+    .map(d => ({
+      Extension: d.extension,
+      Departamento: d.departamento,
+      Usuario: d.usuario
+    }));
+
+  const wsVoip = XLSX.utils.json_to_sheet(
+    voipRows.length ? voipRows : [{ Extension: "", Departamento: "", Usuario: "" }]
+  );
+  wsVoip["!cols"] = [{ wch: 14 }, { wch: 32 }, { wch: 32 }];
+
+  const wsBp = XLSX.utils.json_to_sheet(
+    bp250Rows.length ? bp250Rows : [{ Extension: "", Departamento: "", Usuario: "" }]
+  );
+  wsBp["!cols"] = [{ wch: 14 }, { wch: 32 }, { wch: 32 }];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, wsVoip, "VoIP");
+  XLSX.utils.book_append_sheet(workbook, wsBp, "BP250");
+  XLSX.writeFile(workbook, "atenas_corpoelec_falcon.xlsx");
+
+  exportModal.style.display = "none";
+  showToast("Excel (.xlsx) descargado");
+});
+
+document.getElementById("btnDoExportCSV").addEventListener("click", () => {
+  const rows = [["Central", "Extension", "Departamento", "Usuario"]];
+  directoryData.forEach(d => {
+    rows.push([
+      d.tipo,
+      d.extension,
+      `"${(d.departamento || "").replace(/"/g, '""')}"`,
+      `"${(d.usuario || "").replace(/"/g, '""')}"`
+    ]);
+  });
+
+  const csvString = "\uFEFF" + rows.map(e => e.join(",")).join("\n");
+  const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "atenas_corpoelec_falcon.csv";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+
+  exportModal.style.display = "none";
+  showToast("Archivo (.csv) descargado");
+});
+
+// =========================================================
+// 5. IMPORTAR EXCEL POR HOJAS (VoIP y BP250) CON 3 COLUMNAS
+// =========================================================
+const importModal = document.getElementById("importModal");
+const fileImportInput = document.getElementById("fileImportInput");
+const fileDropLabel = document.getElementById("fileDropLabel");
+const importPreviewBox = document.getElementById("importPreviewBox");
+const confirmImportBtn = document.getElementById("confirmImport");
+
+function resetImportModal() {
+  pendingImportRows = [];
+  fileImportInput.value = "";
+  fileDropLabel.textContent = "Toca aquí para elegir archivo Excel";
+  importPreviewBox.style.display = "none";
+  importPreviewBox.innerHTML = "";
+  confirmImportBtn.disabled = true;
+  confirmImportBtn.textContent = "Sincronizar con Nube";
+}
+
+document.getElementById("btnOpenImport").addEventListener("click", () => {
+  closeFabMenu();
+  resetImportModal();
+  importModal.style.display = "flex";
+});
+
+document.getElementById("cancelImport").addEventListener("click", () => {
+  importModal.style.display = "none";
+});
+
+document.getElementById("btnDownloadTemplate").addEventListener("click", () => {
+  if (typeof XLSX === "undefined") {
+    return alert("No se pudo cargar el generador de Excel. Verifica tu conexión.");
+  }
+
+  const sampleVoip = [
+    { Extension: "48401", Departamento: "ATIT01", Usuario: "TELEFONIA" },
+    { Extension: "48402", Departamento: "DISPONIBLE", Usuario: "Sin personal asignado" }
+  ];
+
+  const sampleBp250 = [
+    { Extension: "2105", Departamento: "DISTRIBUCION", Usuario: "SALA DE CONTROL" },
+    { Extension: "2106", Departamento: "SIN CONECTOR", Usuario: "Por revisar" }
+  ];
+
+  const wsVoip = XLSX.utils.json_to_sheet(sampleVoip);
+  wsVoip["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 26 }];
+
+  const wsBp250 = XLSX.utils.json_to_sheet(sampleBp250);
+  wsBp250["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 26 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, wsVoip, "VoIP");
+  XLSX.utils.book_append_sheet(wb, wsBp250, "BP250");
+  XLSX.writeFile(wb, "plantilla_atenas.xlsx");
+  showToast("Plantilla Excel (VoIP / BP250) descargada");
+});
+
+function normalizeColumnKey(key) {
+  return String(key || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase();
+}
+
+function resolveSheetCentral(sheetName) {
+  const clean = normalizeColumnKey(sheetName).replace(/[\s\-_]/g, "");
+  if (clean === "VOIP") return "VOIP";
+  if (clean === "BP250") return "BP250";
+  return null;
+}
+
+fileImportInput.addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  if (typeof XLSX === "undefined") {
+    alert("La librería de lectura Excel aún no ha cargado. Verifica tu internet.");
+    return;
+  }
+
+  fileDropLabel.textContent = file.name;
+  const reader = new FileReader();
+
+  reader.onload = function(evt) {
+    try {
+      const data = new Uint8Array(evt.target.result);
+      const workbook = XLSX.read(data, { type: "array" });
+      const uniqueMap = new Map();
+
+      workbook.SheetNames.forEach(sheetName => {
+        const tipo = resolveSheetCentral(sheetName);
+        if (!tipo) return;
+
+        const sheet = workbook.Sheets[sheetName];
+        const rawJson = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+
+        rawJson.forEach(row => {
+          const normalized = {};
+          Object.keys(row).forEach(k => {
+            normalized[normalizeColumnKey(k)] = String(row[k] ?? "").trim();
+          });
+
+          const ext = normalized["EXTENSION"] || "";
+          const dept = normalized["DEPARTAMENTO"] || "";
+          const user = normalized["USUARIO"] || "Sin personal asignado";
+
+          if (ext && dept) {
+            const uKey = makeUniqueKey(tipo, ext);
+            uniqueMap.set(uKey, {
+              tipo,
+              extension: ext,
+              departamento: dept,
+              usuario: user || "Sin personal asignado"
+            });
+          }
+        });
+      });
+
+      const parsed = Array.from(uniqueMap.values());
+      pendingImportRows = parsed;
+
+      if (parsed.length === 0) {
+        importPreviewBox.style.display = "block";
+        importPreviewBox.innerHTML = `<span style="color:var(--accent-red);font-weight:700;">No se detectaron registros válidos.</span><br>Asegúrate de que el Excel tenga las pestañas <b>VoIP</b> y/o <b>BP250</b> con las columnas exactas: <b>Extension</b>, <b>Departamento</b> y <b>Usuario</b>.`;
+        confirmImportBtn.disabled = true;
+      } else {
+        const existingKeys = new Set(directoryData.map(d => makeUniqueKey(d.tipo, d.extension)));
+        const replaceCount = parsed.filter(r => existingKeys.has(makeUniqueKey(r.tipo, r.extension))).length;
+        const newCount = parsed.length - replaceCount;
+        const voipCount = parsed.filter(r => r.tipo === "VOIP").length;
+        const bp250Count = parsed.filter(r => r.tipo === "BP250").length;
+
+        importPreviewBox.style.display = "block";
+        importPreviewBox.innerHTML = `
+          <strong>✓ ${parsed.length} extensiones únicas detectadas</strong><br>
+          • Hoja VoIP: <b>${voipCount}</b> • Hoja BP250: <b>${bp250Count}</b><br>
+          • A reemplazar (ya existen): <b>${replaceCount}</b><br>
+          • Nuevas a crear: <b>${newCount}</b>
+        `;
+        confirmImportBtn.disabled = false;
+      }
+    } catch (err) {
+      alert("No se pudo leer el archivo seleccionado: " + err.message);
+      resetImportModal();
+    }
+  };
+
+  reader.readAsArrayBuffer(file);
+});
+
+confirmImportBtn.addEventListener("click", async () => {
+  if (!adminToken) return alert("Debes iniciar sesión como Administrador.");
+  if (pendingImportRows.length === 0) return;
+
+  confirmImportBtn.disabled = true;
+  let replacedCount = 0;
+  let createdCount = 0;
+  let errorCount = 0;
+
+  const currentIndex = new Map();
+  directoryData.forEach(d => {
+    currentIndex.set(makeUniqueKey(d.tipo, d.extension), d);
+  });
+
+  for (let i = 0; i < pendingImportRows.length; i++) {
+    const row = pendingImportRows[i];
+    confirmImportBtn.textContent = `Procesando ${i + 1} de ${pendingImportRows.length}...`;
+
+    const existing = currentIndex.get(makeUniqueKey(row.tipo, row.extension));
+    const url = existing ? `${FIRESTORE_BASE}/${existing.id}` : FIRESTORE_BASE;
+
+    const payload = {
+      fields: {
+        extension: { stringValue: row.extension },
+        departamento: { stringValue: row.departamento },
+        usuario: { stringValue: row.usuario },
+        tipo: { stringValue: row.tipo }
+      }
+    };
+
+    try {
+      const res = await fetchWithTimeout(url, {
+        method: existing ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${adminToken}`
+        },
+        body: JSON.stringify(payload)
+      }, 6000);
+
+      if (res.ok) {
+        if (existing) replacedCount++;
+        else createdCount++;
+      } else {
+        errorCount++;
+      }
+    } catch (e) {
+      errorCount++;
+    }
+  }
+
+  logAuditAction(
+    "import",
+    "IMPORTACIÓN MASIVA",
+    `${replacedCount} reemplazadas • ${createdCount} nuevas`
+  );
+
+  importModal.style.display = "none";
+  resetImportModal();
+  await cargarDesdeFirebase();
+
+  if (errorCount === 0) {
+    showToast(`${replacedCount} reemplazadas • ${createdCount} nuevas`);
+  } else {
+    alert(`Sincronización finalizada: ${replacedCount} reemplazadas, ${createdCount} nuevas, ${errorCount} con error.`);
+  }
+});
+
+// =========================================================
+// EASTER EGG: 7 TOQUES EN COMPILACIÓN
+// =========================================================
+const buildTriggerRow = document.getElementById("buildTriggerRow");
+const easterSongModal = document.getElementById("easterSongModal");
+const easterAudio = document.getElementById("easterAudio");
+const closeEasterModal = document.getElementById("closeEasterModal");
+
+let buildTapCount = 0;
+let buildTapTimer = null;
+
+if (buildTriggerRow && easterSongModal) {
+  buildTriggerRow.addEventListener("click", () => {
+    buildTapCount++;
+    clearTimeout(buildTapTimer);
+
+    if (buildTapCount >= 7) {
+      buildTapCount = 0;
+      closeDrawer();
+      easterSongModal.style.display = "flex";
+      if (easterAudio) {
+        easterAudio.currentTime = 0;
+        easterAudio.play().catch(() => {});
+      }
+    } else {
+      if (buildTapCount >= 4) {
+        const remaining = 7 - buildTapCount;
+        showToast(`Estás a ${remaining} ${remaining === 1 ? "toque" : "toques"}...`);
+      }
+      buildTapTimer = setTimeout(() => {
+        buildTapCount = 0;
+      }, 2000);
+    }
+  });
+}
+
+if (closeEasterModal) {
+  closeEasterModal.addEventListener("click", () => {
+    easterSongModal.style.display = "none";
+    if (easterAudio) {
+      easterAudio.pause();
+      easterAudio.currentTime = 0;
+    }
+  });
+}
+
+cargarDesdeFirebase();
