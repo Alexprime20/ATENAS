@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ATENAS — CORPOELEC Falcón</title>
-  <link rel="stylesheet" href="styles.css?v=3.3.0">
+  <link rel="stylesheet" href="styles.css?v=3.7.0">
   <!-- Librería SheetJS para leer y generar archivos Excel (.xlsx / .xls / .csv) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -13,6 +13,71 @@
   <div id="iosToast" class="ios-toast">
     <span class="toast-dot"></span>
     <span id="iosToastText">Extensión copiada</span>
+  </div>
+
+  <!-- =========================================================
+       PANTALLA DE ACCESO DE PERSONAL (OBLIGATORIA AL INICIAR)
+       ========================================================= -->
+  <div id="staffAuthGate" class="staff-gate-overlay">
+    <div class="staff-gate-card">
+      <div class="staff-gate-logo">
+        <img src="logo-corpoelec.png" alt="CORPOELEC" class="corpo-logo-img">
+      </div>
+      <span class="staff-gate-pill">CORPOELEC • REGIÓN FALCÓN</span>
+      <h2 class="staff-gate-title">ATENAS</h2>
+      <p class="staff-gate-subtitle" id="staffGateSubtitle">Ingresa con tu Cédula e ID institucional para acceder al directorio.</p>
+
+      <!-- Acceso Rápido Biométrico (Solo visible si ya inició sesión antes y guardó su huella/rostro) -->
+      <div id="biometricQuickBox" class="biometric-quick-box" style="display:none;">
+        <div class="bio-saved-user">
+          <span class="bio-user-avatar">👤</span>
+          <div class="bio-user-meta">
+            <strong id="bioSavedName">Trabajador</strong>
+            <span id="bioSavedCedula">CI: ---</span>
+          </div>
+        </div>
+        <button type="button" id="btnBiometricUnlock" class="bio-unlock-btn">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12C2 6.5 6.5 2 12 2a10 10 0 0 1 8 4"></path>
+            <path d="M5 19.5C5.5 18 6 15 6 12c0-.7.12-1.37.34-2"></path>
+            <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path>
+            <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path>
+            <path d="M8.65 22c.21-.66.45-1.32.57-2"></path>
+            <path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path>
+            <path d="M2 16h.01"></path>
+            <path d="M21.8 16c.2-2 .131-5.354 0-6"></path>
+            <path d="M9 6.8a6 6 0 0 1 9 5.2c0 .47 0 1.17-.02 2"></path>
+          </svg>
+          <span id="bioUnlockBtnText">Entrar con Huella / Rostro</span>
+        </button>
+        <div class="bio-divider"><span>o inicia con credenciales</span></div>
+      </div>
+
+      <form id="staffLoginForm" class="staff-login-form" autocomplete="off">
+        <div class="staff-input-group">
+          <label for="staffLoginCedula">Usuario (Cédula de Identidad)</label>
+          <input type="text" id="staffLoginCedula" inputmode="numeric" placeholder="Ej: 30714161" required>
+        </div>
+
+        <div class="staff-input-group">
+          <label for="staffLoginId">Contraseña (ID de Trabajador / Ficha)</label>
+          <input type="password" id="staffLoginId" placeholder="Ingresa tu ID institucional" required>
+        </div>
+
+        <label class="bio-remember-row" id="bioRememberRow">
+          <input type="checkbox" id="enableBiometricCheck" checked>
+          <span>Habilitar acceso rápido con Huella / Rostro para la próxima vez</span>
+        </label>
+
+        <button type="submit" id="btnStaffLoginSubmit" class="btn-primary staff-submit-btn">
+          Iniciar Sesión
+        </button>
+      </form>
+
+      <div class="staff-gate-footer">
+        <span id="gateConnectionStatus">Conectando con servidor...</span>
+      </div>
+    </div>
   </div>
 
   <!-- Fondo oscuro difuminado al abrir la barra lateral -->
@@ -34,6 +99,35 @@
     </div>
 
     <div class="drawer-content">
+      <!-- Tarjeta del Trabajador Autenticado -->
+      <div class="drawer-section-label">SESIÓN ACTIVA</div>
+      <div class="drawer-card-group active-worker-card">
+        <div class="active-worker-top">
+          <div class="active-worker-avatar">👤</div>
+          <div class="active-worker-details">
+            <span class="active-worker-name" id="drawerWorkerName">Personal CORPOELEC</span>
+            <span class="active-worker-ci" id="drawerWorkerMeta">CI: --- • ID: ---</span>
+          </div>
+        </div>
+
+        <div class="drawer-divider"></div>
+
+        <div class="drawer-item">
+          <div class="drawer-item-info">
+            <span class="drawer-item-title">Huella / Rostro</span>
+            <span class="drawer-item-desc" id="drawerBioStatusDesc">Desbloqueo biométrico rápido</span>
+          </div>
+          <label class="ios-switch">
+            <input type="checkbox" id="drawerBiometricToggle">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <button type="button" id="btnStaffLogout" class="staff-logout-btn">
+          Cerrar Sesión de Personal
+        </button>
+      </div>
+
       <div class="drawer-section-label">APARIENCIA</div>
       <div class="drawer-card-group">
         <div class="drawer-item">
@@ -89,6 +183,11 @@
           </div>
         </div>
 
+        <button type="button" id="btnOpenWorkersList" class="audit-drawer-btn">
+          <span>👥 Personal Registrado</span>
+          <span id="workersCountBadge" class="audit-badge purple">0</span>
+        </button>
+
         <button type="button" id="btnOpenAudit" class="audit-drawer-btn">
           <span>📋 Historial de Auditoría</span>
           <span id="auditCountBadge" class="audit-badge">0</span>
@@ -99,7 +198,7 @@
         </button>
       </div>
 
-      <div class="drawer-section-label">GESTIÓN</div>
+      <div class="drawer-section-label">ADMINISTRACIÓN</div>
       <button id="adminToggleBtn" class="admin-btn">
         <span>🔒 Acceso Administrador</span>
       </button>
@@ -108,11 +207,11 @@
       <div class="drawer-card-group version-card">
         <div class="version-row">
           <span class="version-label">Versión de la App</span>
-          <span id="appVersionBadge" class="version-pill">v3.3.0</span>
+          <span id="appVersionBadge" class="version-pill">v3.7.0</span>
         </div>
         <div class="version-sub-row" id="buildTriggerRow" style="cursor:pointer;user-select:none;">
           <span>Compilación</span>
-          <span id="appBuildNumber">Build 2026.11</span>
+          <span id="appBuildNumber">Build 2026.13</span>
         </div>
       </div>
     </div>
@@ -165,8 +264,8 @@
         <button id="clearSearch" class="clear-btn" style="display:none;">✕</button>
       </div>
 
-      <!-- Segmented Control estilo iOS con indicador deslizante -->
-      <div class="segmented-control" id="segmentedControl">
+      <!-- Segmented Control estilo iOS (Solo visible en modo Administrador) -->
+      <div class="segmented-control" id="segmentedControl" style="display:none;">
         <div class="segment-indicator" id="segmentIndicator"></div>
         <button class="tab active" data-central="VOIP" data-index="0">
           VoIP <span id="count-voip" class="tab-badge">0</span>
@@ -225,17 +324,21 @@
     <!-- Botón Flotante Desplegable Estilo WhatsApp (Solo Administrador) -->
     <div id="adminFabContainer" class="fab-container" style="display:none;">
       <div class="fab-menu" id="fabMenu">
-        <button type="button" id="btnRefreshCloud" class="fab-item" style="--fab-delay: 0.09s;">
+        <button type="button" id="btnRefreshCloud" class="fab-item" style="--fab-delay: 0.12s;">
           <span class="fab-label">Sincronizar nube</span>
           <span class="fab-mini-circle gray">↻</span>
         </button>
-        <button type="button" id="btnOpenExport" class="fab-item" style="--fab-delay: 0.06s;">
+        <button type="button" id="btnOpenExport" class="fab-item" style="--fab-delay: 0.09s;">
           <span class="fab-label">Exportar Excel / CSV</span>
           <span class="fab-mini-circle green">↓</span>
         </button>
-        <button type="button" id="btnOpenImport" class="fab-item" style="--fab-delay: 0.03s;">
+        <button type="button" id="btnOpenImport" class="fab-item" style="--fab-delay: 0.06s;">
           <span class="fab-label">Importar Excel / CSV</span>
           <span class="fab-mini-circle amber">↑</span>
+        </button>
+        <button type="button" id="btnAddWorker" class="fab-item" style="--fab-delay: 0.03s;">
+          <span class="fab-label">Nuevo personal</span>
+          <span class="fab-mini-circle purple">👤</span>
         </button>
         <button type="button" id="btnAddNew" class="fab-item" style="--fab-delay: 0s;">
           <span class="fab-label">Nueva extensión</span>
@@ -266,7 +369,7 @@
       </div>
     </div>
 
-    <!-- Modal Crear / Editar -->
+    <!-- Modal Crear / Editar Extensión -->
     <div id="editModal" class="modal" style="display:none;">
       <div class="modal-card">
         <div class="modal-handle"></div>
@@ -299,6 +402,52 @@
         <div class="modal-actions">
           <button id="cancelEdit" class="btn-secondary">Cancelar</button>
           <button id="saveEdit" class="btn-primary">Guardar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Registrar / Editar Personal o Usuario en Firebase -->
+    <div id="workerModal" class="modal" style="display:none;">
+      <div class="modal-card">
+        <div class="modal-handle"></div>
+        <h3 id="workerModalTitle">Registrar Nuevo Personal</h3>
+        <input type="hidden" id="workerDocId">
+        <p class="modal-hint">Agrega o actualiza un trabajador institucional en la base de datos en Firebase.</p>
+
+        <label>Nombre Completo</label>
+        <input type="text" id="workerNombre" placeholder="Ej: Alejandro José Marín Lugo">
+
+        <label>Cédula de Identidad (Usuario de Acceso)</label>
+        <input type="text" id="workerCedula" inputmode="numeric" placeholder="Ej: 30714161">
+
+        <label>ID de Trabajador / Ficha (Contraseña de Acceso)</label>
+        <input type="text" id="workerIdPersonal" placeholder="Ej: 1042 o EMP-1042">
+
+        <button type="button" id="registeredWorkersSummary" class="worker-count-pill">
+          Cargando personal registrado...
+        </button>
+
+        <div class="modal-actions">
+          <button type="button" id="cancelWorker" class="btn-secondary">Cancelar</button>
+          <button type="button" id="saveWorker" class="btn-primary">Guardar Personal</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Listado de Personal / Usuarios Registrados (Solo Admin) -->
+    <div id="workersListModal" class="modal" style="display:none;">
+      <div class="modal-card legal-modal-card">
+        <div class="modal-handle"></div>
+        <div class="audit-header-row">
+          <h3>Personal Registrado</h3>
+          <button type="button" id="btnNewWorkerFromList" class="worker-add-mini-btn">+ Nuevo</button>
+        </div>
+        <div class="worker-search-wrap">
+          <input type="text" id="workerSearchInput" placeholder="Buscar por nombre, cédula o ID...">
+        </div>
+        <div id="workersListContainer" class="workers-list-container"></div>
+        <div class="modal-actions">
+          <button type="button" id="closeWorkersListModal" class="btn-primary">Cerrar</button>
         </div>
       </div>
     </div>
@@ -450,6 +599,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3.3.0"></script>
+  <script src="app.js?v=3.7.0"></script>
 </body>
 </html>

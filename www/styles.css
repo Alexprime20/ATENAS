@@ -7,6 +7,7 @@
   --text-secondary: #8E8E93;
   --border-hairline: rgba(60, 60, 67, 0.12);
   --accent-blue: #007AFF;
+  --accent-purple: #AF52DE;
   --accent-corpo: #0A365C;
   --accent-red: #FF3B30;
   --accent-green: #34C759;
@@ -60,6 +61,7 @@
   --text-secondary: #98989D;
   --border-hairline: rgba(255, 255, 255, 0.14);
   --accent-blue: #0A84FF;
+  --accent-purple: #BF5AF2;
   --accent-corpo: #38BDF8;
   --accent-red: #FF453A;
   --accent-green: #30D158;
@@ -133,7 +135,7 @@ body {
   align-items: center;
   gap: 8px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  z-index: 2000;
+  z-index: 2500;
   opacity: 0;
   pointer-events: none;
   transition: transform 0.45s var(--bounce-ease), opacity 0.3s ease;
@@ -150,6 +152,313 @@ body {
   border-radius: 50%;
   background: var(--accent-green);
   box-shadow: 0 0 8px var(--accent-green);
+}
+
+/* =========================================================
+   PANTALLA DE ACCESO DE PERSONAL (OBLIGATORIA AL INICIAR)
+   ========================================================= */
+.staff-gate-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--bg-canvas);
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+  transition: opacity 0.35s ease, transform 0.35s var(--spring-ease);
+}
+
+.staff-gate-overlay.unlocked {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(1.03);
+}
+
+.staff-gate-card {
+  width: 100%;
+  max-width: 390px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 28px;
+  padding: 28px 22px 22px;
+  box-shadow: 0 24px 55px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  animation: modalPop 0.4s var(--spring-ease);
+}
+
+.staff-gate-logo {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--card-shadow);
+  margin-bottom: 2px;
+}
+
+.staff-gate-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: var(--accent-blue);
+  background: rgba(0, 122, 255, 0.12);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.staff-gate-title {
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  color: var(--text-primary);
+  margin-top: -2px;
+}
+
+.staff-gate-subtitle {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+/* Caja de acceso biométrico rápido */
+.biometric-quick-box {
+  width: 100%;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.bio-saved-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.bio-user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--accent-blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex-shrink: 0;
+}
+
+.bio-user-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bio-user-meta strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bio-user-meta span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.bio-unlock-btn {
+  width: 100%;
+  background: linear-gradient(135deg, var(--accent-blue), #0056b3);
+  color: #ffffff;
+  border: none;
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 122, 255, 0.3);
+  transition: transform 0.18s var(--bounce-ease), opacity 0.2s ease;
+}
+
+.bio-unlock-btn:active {
+  transform: scale(0.96);
+}
+
+.bio-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.bio-divider::before,
+.bio-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-hairline);
+}
+
+.staff-login-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  text-align: left;
+}
+
+.staff-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.staff-input-group label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  padding-left: 2px;
+}
+
+.staff-input-group input {
+  width: 100%;
+  padding: 12px 14px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  border-radius: 13px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+
+.staff-input-group input:focus {
+  border-color: var(--accent-blue);
+}
+
+.bio-remember-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 2px 2px;
+  user-select: none;
+}
+
+.bio-remember-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent-blue);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.staff-submit-btn {
+  width: 100%;
+  margin-top: 2px;
+  padding: 13px;
+  font-size: 14.5px;
+}
+
+.staff-gate-footer {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+/* Tarjeta de sesión activa en la barra lateral */
+.active-worker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.active-worker-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.active-worker-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--accent-green);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex-shrink: 0;
+}
+
+.active-worker-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.active-worker-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active-worker-ci {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.staff-logout-btn {
+  margin-top: 10px;
+  width: 100%;
+  background: rgba(255, 59, 48, 0.12);
+  color: var(--accent-red);
+  border: 1px solid rgba(255, 59, 48, 0.25);
+  border-radius: 12px;
+  padding: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.16s var(--bounce-ease);
+}
+
+.staff-logout-btn:active {
+  transform: scale(0.96);
 }
 
 /* =========================================================
@@ -375,7 +684,7 @@ body {
   display: flex;
   align-items: center;
   padding: 9px 12px;
-  margin-bottom: 12px;
+  margin-bottom: 0;
   transition: background-color 0.25s ease, box-shadow 0.25s ease;
 }
 
@@ -418,7 +727,7 @@ body {
 }
 
 /* =========================================================
-   SEGMENTED CONTROL ESTILO APPLE (CON PÍLDORA DESLIZANTE)
+   SEGMENTED CONTROL ESTILO APPLE (SOLO ADMINISTRADOR)
    ========================================================= */
 .segmented-control {
   position: relative;
@@ -426,6 +735,7 @@ body {
   background: var(--bg-surface-secondary);
   padding: 3px;
   border-radius: 11px;
+  margin-top: 12px;
   user-select: none;
 }
 
@@ -1009,6 +1319,7 @@ mark.hl {
 }
 
 .fab-mini-circle.blue { background: var(--accent-blue); }
+.fab-mini-circle.purple { background: var(--accent-purple); }
 .fab-mini-circle.amber { background: #f59e0b; }
 .fab-mini-circle.green { background: var(--accent-green); }
 .fab-mini-circle.gray { background: #475569; }
@@ -1362,6 +1673,11 @@ mark.hl {
   border-radius: 999px;
 }
 
+.audit-badge.purple {
+  background: rgba(175, 82, 222, 0.16);
+  color: var(--accent-purple);
+}
+
 .wipe-db-drawer-btn {
   margin-top: 8px;
   width: 100%;
@@ -1576,6 +1892,121 @@ input:checked + .slider:before {
   gap: 12px;
   box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
   animation: modalPop 0.32s var(--spring-ease);
+}
+
+/* Píldora informativa y listado de personal registrado */
+.worker-count-pill {
+  width: 100%;
+  background: rgba(175, 82, 222, 0.12);
+  color: var(--accent-purple);
+  border: 1px solid rgba(175, 82, 222, 0.25);
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.16s ease, background-color 0.2s ease;
+}
+
+.worker-count-pill:active {
+  transform: scale(0.97);
+}
+
+.worker-add-mini-btn {
+  background: rgba(175, 82, 222, 0.14);
+  color: var(--accent-purple);
+  border: none;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.worker-search-wrap input {
+  width: 100%;
+}
+
+.workers-list-container {
+  max-height: 46vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.worker-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.worker-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.worker-card-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  word-wrap: break-word;
+}
+
+.worker-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.worker-meta-tag {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.worker-card-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.worker-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: none;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.worker-icon-btn.edit {
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--accent-blue);
+}
+
+.worker-icon-btn.del {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--accent-red);
 }
 
 /* Contenedor de contraseña con botón de ojito */

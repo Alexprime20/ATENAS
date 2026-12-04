@@ -1,7 +1,9 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.3.0";
-const APP_BUILD = "Build 2026.11";
+const APP_VERSION = "v3.7.1";
+const APP_BUILD = "Build 2026.13";
 const CACHE_KEY = "atenas_directory_cache_v1";
+const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
+const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
 const PINNED_KEY = "atenas_pinned_extensions_v1";
 const AUDIT_KEY = "atenas_audit_log_v1";
 const FONT_SIZE_KEY = "atenas_font_size_v1";
@@ -10,14 +12,18 @@ const FONT_SIZE_KEY = "atenas_font_size_v1";
 const PROJECT_ID = "directorio-corpoelec";
 const API_KEY = "AIzaSyBDiAT1rFxGcVs6rVxAdF9DFNCViKUo71U";
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/extensiones`;
+const FIRESTORE_PERSONAL_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/personal`;
 
 let directoryData = [];
-let currentCentral = "VOIP";
+let workersData = [];
+let workerSearchQuery = "";
+let currentCentral = "ALL";
 let currentStatus = "ALL";
 let currentDeptFilter = "";
 let searchQuery = "";
 let adminToken = null;
 let adminEmailLogged = "";
+let activeStaffUser = null;
 let toastTimer = null;
 let pendingImportRows = [];
 let pendingDeleteId = null;
@@ -33,6 +39,7 @@ const listEl = document.getElementById("directoryList");
 const searchInput = document.getElementById("searchInput");
 const clearSearchBtn = document.getElementById("clearSearch");
 const cloudStatus = document.getElementById("cloudStatus");
+const segmentedControlEl = document.getElementById("segmentedControl");
 const segmentIndicator = document.getElementById("segmentIndicator");
 const userFabContainer = document.getElementById("userFabContainer");
 const btnUserRefresh = document.getElementById("btnUserRefresh");
@@ -165,6 +172,14 @@ function showToast(message) {
   }, 2500);
 }
 
+window.copyTextValue = function(value, label = "Dato") {
+  if (!value) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(value).catch(() => {});
+  }
+  showToast(`${label} ${value} copiado`);
+};
+
 window.copyExtension = function(extNumber) {
   if (!extNumber) return;
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -223,6 +238,361 @@ function highlightMatch(text, query) {
 
   result += escapeHtml(rawText.slice(cursor));
   return result;
+}
+
+// =========================================================
+// ACCESO OBLIGATORIO DE PERSONAL Y BIOMETRÍA (HUELLA / ROSTRO)
+// =========================================================
+const staffAuthGate = document.getElementById("staffAuthGate");
+const staffLoginForm = document.getElementById("staffLoginForm");
+const staffLoginCedulaInput = document.getElementById("staffLoginCedula");
+const staffLoginIdInput = document.getElementById("staffLoginId");
+const enableBiometricCheck = document.getElementById("enableBiometricCheck");
+const btnStaffLoginSubmit = document.getElementById("btnStaffLoginSubmit");
+const gateConnectionStatus = document.getElementById("gateConnectionStatus");
+
+const biometricQuickBox = document.getElementById("biometricQuickBox");
+const bioSavedNameEl = document.getElementById("bioSavedName");
+const bioSavedCedulaEl = document.getElementById("bioSavedCedula");
+const btnBiometricUnlock = document.getElementById("btnBiometricUnlock");
+const bioUnlockBtnText = document.getElementById("bioUnlockBtnText");
+
+const drawerWorkerNameEl = document.getElementById("drawerWorkerName");
+const drawerWorkerMetaEl = document.getElementById("drawerWorkerMeta");
+const drawerBiometricToggle = document.getElementById("drawerBiometricToggle");
+const drawerBioStatusDesc = document.getElementById("drawerBioStatusDesc");
+const btnStaffLogout = document.getElementById("btnStaffLogout");
+
+if (staffLoginCedulaInput) {
+  staffLoginCedulaInput.addEventListener("input", () => {
+    staffLoginCedulaInput.value = staffLoginCedulaInput.value.replace(/\D/g, "");
+  });
+}
+
+if (staffLoginIdInput) {
+  staffLoginIdInput.addEventListener("input", () => {
+    staffLoginIdInput.value = staffLoginIdInput.value.replace(/[^a-zA-Z0-9\-]/g, "");
+  });
+}
+
+function getBiometricPlugin() {
+  const plugins = window.Capacitor?.Plugins || {};
+  return plugins.BiometricAuthNative || plugins.BiometricAuth || null;
+}
+
+function getSavedBiometricProfile() {
+  try {
+    const raw = localStorage.getItem(STAFF_BIO_CRED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.cedula && parsed.idPersonal && parsed.nombre) {
+      return parsed;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function saveBiometricProfile(worker) {
+  try {
+    localStorage.setItem(STAFF_BIO_CRED_KEY, JSON.stringify({
+      docId: worker.docId || "",
+      nombre: worker.nombre,
+      cedula: worker.cedula,
+      idPersonal: worker.idPersonal
+    }));
+  } catch (e) {}
+}
+
+function clearBiometricProfile() {
+  try {
+    localStorage.removeItem(STAFF_BIO_CRED_KEY);
+  } catch (e) {}
+}
+
+function loadWorkersFromOfflineCache() {
+  try {
+    const raw = localStorage.getItem(WORKERS_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      workersData = parsed;
+      updateWorkersBadge();
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+async function fetchWorkersDirectory() {
+  const hasLocalWorkers = workersData.length > 0 || loadWorkersFromOfflineCache();
+
+  if (!navigator.onLine) {
+    if (gateConnectionStatus) {
+      gateConnectionStatus.textContent = hasLocalWorkers
+        ? "Modo Offline • Validación con respaldo local"
+        : "Sin conexión a internet";
+    }
+    return workersData;
+  }
+
+  if (gateConnectionStatus) {
+    gateConnectionStatus.textContent = "Conectando con padrón CORPOELEC...";
+  }
+
+  try {
+    const headers = adminToken ? { "Authorization": `Bearer ${adminToken}` } : {};
+    const res = await fetchWithTimeout(`${FIRESTORE_PERSONAL_BASE}?pageSize=500`, { headers }, 5000);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message);
+
+    workersData = (data.documents || []).map(doc => {
+      const f = doc.fields || {};
+      return {
+        docId: doc.name.split("/").pop(),
+        nombre: f.nombre?.stringValue || "",
+        cedula: String(f.cedula?.stringValue || "").replace(/\D/g, "").trim(),
+        idPersonal: String(f.idPersonal?.stringValue || "").trim().toUpperCase(),
+        registradoPor: f.registradoPor?.stringValue || ""
+      };
+    });
+
+    workersData.sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
+
+    try {
+      localStorage.setItem(WORKERS_CACHE_KEY, JSON.stringify(workersData));
+    } catch (e) {}
+
+    updateWorkersBadge();
+    if (gateConnectionStatus) {
+      gateConnectionStatus.textContent = `Servidor en línea • ${workersData.length} trabajadores activos`;
+    }
+  } catch (err) {
+    if (gateConnectionStatus) {
+      gateConnectionStatus.textContent = hasLocalWorkers
+        ? "Modo Offline • Respaldo local disponible"
+        : "No se pudo conectar con Firebase";
+    }
+  }
+  return workersData;
+}
+
+async function refreshBiometricGateUI() {
+  const savedBio = getSavedBiometricProfile();
+  if (!savedBio) {
+    if (biometricQuickBox) biometricQuickBox.style.display = "none";
+    return;
+  }
+
+  if (bioSavedNameEl) bioSavedNameEl.textContent = savedBio.nombre;
+  if (bioSavedCedulaEl) bioSavedCedulaEl.textContent = `CI: ${savedBio.cedula}`;
+  if (biometricQuickBox) biometricQuickBox.style.display = "flex";
+
+  const bioPlugin = getBiometricPlugin();
+  if (bioPlugin && typeof bioPlugin.checkBiometry === "function") {
+    try {
+      const info = await bioPlugin.checkBiometry();
+      if (!info.isAvailable && !info.strongBiometryIsAvailable) {
+        if (biometricQuickBox) biometricQuickBox.style.display = "none";
+        return;
+      }
+      if (bioUnlockBtnText) {
+        bioUnlockBtnText.textContent = "Entrar con Huella / Rostro";
+      }
+    } catch (e) {}
+  }
+}
+
+function updateActiveWorkerDrawerUI() {
+  if (!activeStaffUser) return;
+  if (drawerWorkerNameEl) drawerWorkerNameEl.textContent = activeStaffUser.nombre;
+  if (drawerWorkerMetaEl) {
+    drawerWorkerMetaEl.textContent = `CI: ${activeStaffUser.cedula} • ID: ${activeStaffUser.idPersonal}`;
+  }
+
+  const savedBio = getSavedBiometricProfile();
+  const isBioEnabledForCurrent = Boolean(
+    savedBio &&
+    savedBio.cedula === activeStaffUser.cedula &&
+    savedBio.idPersonal === activeStaffUser.idPersonal
+  );
+
+  if (drawerBiometricToggle) {
+    drawerBiometricToggle.checked = isBioEnabledForCurrent;
+  }
+  if (drawerBioStatusDesc) {
+    drawerBioStatusDesc.textContent = isBioEnabledForCurrent
+      ? "Activo para este dispositivo"
+      : "Desactivado (pedirá Cédula e ID)";
+  }
+}
+
+function unlockApplicationForWorker(worker, viaBiometrics = false) {
+  activeStaffUser = worker;
+  updateActiveWorkerDrawerUI();
+  resetPasswordVisibility(staffAuthGate);
+  if (staffLoginIdInput) staffLoginIdInput.value = "";
+  if (staffAuthGate) {
+    staffAuthGate.classList.add("unlocked");
+  }
+  cargarDesdeFirebase();
+  showToast(
+    viaBiometrics
+      ? `Acceso biométrico • Bienvenido, ${worker.nombre.split(" ")[0]}`
+      : `Bienvenido, ${worker.nombre.split(" ")[0]}`
+  );
+}
+
+async function triggerBiometricLogin(autoTriggered = false) {
+  const savedBio = getSavedBiometricProfile();
+  if (!savedBio) return;
+
+  const bioPlugin = getBiometricPlugin();
+  const authFn = bioPlugin?.internalAuthenticate || bioPlugin?.authenticate;
+
+  if (!bioPlugin || typeof authFn !== "function") {
+    if (!autoTriggered) {
+      alert("El sensor biométrico nativo solo está disponible en la aplicación instalada en Android.");
+    }
+    return;
+  }
+
+  try {
+    await authFn.call(bioPlugin, {
+      reason: `Verifica tu identidad para entrar como ${savedBio.nombre}`,
+      cancelTitle: "Usar Cédula e ID",
+      allowDeviceCredential: true,
+      iosFallbackTitle: "Usar Código"
+    });
+
+    // Verificar en segundo plano que el trabajador siga vigente si hay red
+    if (navigator.onLine) {
+      await fetchWorkersDirectory();
+      if (workersData.length > 0) {
+        const stillValid = workersData.find(
+          w => w.cedula === savedBio.cedula && w.idPersonal === savedBio.idPersonal
+        );
+        if (!stillValid) {
+          clearBiometricProfile();
+          await refreshBiometricGateUI();
+          alert("Tus credenciales ya no están activas en el padrón de Firebase. Inicia sesión manualmente.");
+          return;
+        }
+        saveBiometricProfile(stillValid);
+        unlockApplicationForWorker(stillValid, true);
+        return;
+      }
+    }
+
+    unlockApplicationForWorker(savedBio, true);
+  } catch (err) {
+    if (!autoTriggered) {
+      showToast("Autenticación biométrica cancelada");
+    }
+  }
+}
+
+if (btnBiometricUnlock) {
+  btnBiometricUnlock.addEventListener("click", () => {
+    triggerBiometricLogin(false);
+  });
+}
+
+if (staffLoginForm) {
+  staffLoginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const cedula = (staffLoginCedulaInput?.value || "").replace(/\D/g, "").trim();
+    const idPersonal = (staffLoginIdInput?.value || "").trim().toUpperCase();
+
+    if (!cedula) return alert("Ingresa tu número de Cédula de Identidad.");
+    if (!idPersonal) return alert("Ingresa tu ID de Trabajador / Ficha.");
+
+    if (btnStaffLoginSubmit) {
+      btnStaffLoginSubmit.disabled = true;
+      btnStaffLoginSubmit.textContent = "Verificando en padrón...";
+    }
+
+    try {
+      await fetchWorkersDirectory();
+
+      if (workersData.length === 0) {
+        alert("No se pudo obtener el padrón de trabajadores. Verifica tu conexión a internet o pide al Administrador registrar tu usuario.");
+        return;
+      }
+
+      const matchedWorker = workersData.find(
+        w => w.cedula === cedula && w.idPersonal === idPersonal
+      );
+
+      if (!matchedWorker) {
+        alert("Cédula o ID de trabajador incorrectos. Verifica tus datos con el área de Telecomunicaciones (ATIT).");
+        return;
+      }
+
+      if (enableBiometricCheck && enableBiometricCheck.checked) {
+        saveBiometricProfile(matchedWorker);
+      } else {
+        const existingBio = getSavedBiometricProfile();
+        if (existingBio && existingBio.cedula === matchedWorker.cedula) {
+          clearBiometricProfile();
+        }
+      }
+
+      unlockApplicationForWorker(matchedWorker, false);
+    } finally {
+      if (btnStaffLoginSubmit) {
+        btnStaffLoginSubmit.disabled = false;
+        btnStaffLoginSubmit.textContent = "Iniciar Sesión";
+      }
+    }
+  });
+}
+
+if (drawerBiometricToggle) {
+  drawerBiometricToggle.addEventListener("change", (e) => {
+    if (!activeStaffUser) return;
+    if (e.target.checked) {
+      saveBiometricProfile(activeStaffUser);
+      updateActiveWorkerDrawerUI();
+      showToast("Huella / Rostro habilitado para próximo inicio");
+    } else {
+      clearBiometricProfile();
+      updateActiveWorkerDrawerUI();
+      showToast("Acceso biométrico desactivado");
+    }
+  });
+}
+
+if (btnStaffLogout) {
+  btnStaffLogout.addEventListener("click", async () => {
+    closeDrawer();
+    if (adminToken) {
+      adminToken = null;
+      adminEmailLogged = "";
+      syncAdminUIState();
+    }
+    activeStaffUser = null;
+    if (staffLoginCedulaInput) staffLoginCedulaInput.value = "";
+    if (staffLoginIdInput) staffLoginIdInput.value = "";
+    resetPasswordVisibility(staffAuthGate);
+    await refreshBiometricGateUI();
+    if (staffAuthGate) {
+      staffAuthGate.classList.remove("unlocked");
+    }
+    showToast("Sesión cerrada");
+  });
+}
+
+async function initStaffAuthGate() {
+  loadWorkersFromOfflineCache();
+  await refreshBiometricGateUI();
+  fetchWorkersDirectory();
+
+  const savedBio = getSavedBiometricProfile();
+  if (savedBio) {
+    setTimeout(() => {
+      triggerBiometricLogin(true);
+    }, 380);
+  }
 }
 
 // =========================================================
@@ -376,6 +746,11 @@ function updateAuditBadge() {
   if (badge) badge.textContent = getAuditLog().length;
 }
 
+function updateWorkersBadge() {
+  const badge = document.getElementById("workersCountBadge");
+  if (badge) badge.textContent = workersData.length;
+}
+
 // =========================================================
 // CONTADORES Y ESTADÍSTICAS
 // =========================================================
@@ -401,6 +776,7 @@ function updateAdminStats() {
 
   statsSection.style.display = "block";
   updateAuditBadge();
+  updateWorkersBadge();
 
   const scopeData = currentCentral === "ALL"
     ? directoryData
@@ -558,7 +934,10 @@ window.addEventListener("offline", () => {
 
 window.addEventListener("online", () => {
   showToast("Red detectada • Reconectando...");
-  cargarDesdeFirebase();
+  fetchWorkersDirectory();
+  if (activeStaffUser) {
+    cargarDesdeFirebase();
+  }
 });
 
 // =========================================================
@@ -571,11 +950,13 @@ function renderList(resetScroll = false) {
     listEl.scrollTop = 0;
   }
 
+  const effectiveCentral = adminToken ? currentCentral : "ALL";
+
   const filtered = directoryData.filter(item => {
     const status = getStatus(item);
     if (!adminToken && status === "SIN_CONECTOR") return false;
 
-    const matchCentral = currentCentral === "ALL" || item.tipo === currentCentral;
+    const matchCentral = effectiveCentral === "ALL" || item.tipo === effectiveCentral;
     const matchStatus = currentStatus === "ALL" || status === currentStatus;
     const matchDept = !currentDeptFilter || (item.departamento || "").toUpperCase().startsWith(currentDeptFilter);
 
@@ -618,6 +999,7 @@ function renderList(resetScroll = false) {
     }
 
     const isPinned = pinnedKeys.includes(makeUniqueKey(item.tipo, item.extension));
+    const centralTag = adminToken ? ` • ${item.tipo}` : "";
 
     return `
       <div class="swipe-wrapper">
@@ -636,7 +1018,7 @@ function renderList(resetScroll = false) {
           </div>
           <div class="ext-info">
             <div class="ext-top-row">
-              <span class="ext-number">EXT. ${highlightMatch(item.extension || "S/N", searchQuery)} • ${item.tipo}</span>
+              <span class="ext-number">EXT. ${highlightMatch(item.extension || "S/N", searchQuery)}${centralTag}</span>
               <span class="status-pill ${pillClass}">${pillText}</span>
             </div>
             <div class="ext-dept">${highlightMatch(item.departamento, searchQuery)}</div>
@@ -730,15 +1112,21 @@ clearSearchBtn.addEventListener("click", () => {
   renderList(true);
 });
 
-document.querySelectorAll(".tab").forEach(tab => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
-    tab.classList.add("active");
-    const index = Number(tab.dataset.index || 0);
-    if (segmentIndicator) {
+function setActiveCentralTab(central) {
+  currentCentral = central;
+  document.querySelectorAll(".tab").forEach(t => {
+    const isMatch = t.dataset.central === central;
+    t.classList.toggle("active", isMatch);
+    if (isMatch && segmentIndicator) {
+      const index = Number(t.dataset.index || 0);
       segmentIndicator.style.transform = `translateX(${index * 100}%)`;
     }
-    currentCentral = tab.dataset.central;
+  });
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    setActiveCentralTab(tab.dataset.central);
     updateAdminStats();
     renderList(true);
   });
@@ -762,7 +1150,11 @@ const darkModeToggle = document.getElementById("darkModeToggle");
 
 function openDrawer() {
   closeFabMenu();
+  updateActiveWorkerDrawerUI();
   updateAdminStats();
+  if (adminToken) {
+    loadWorkersFromFirebase();
+  }
   sideDrawer.classList.add("open");
   drawerOverlay.classList.add("active");
 }
@@ -1025,12 +1417,17 @@ const chipSinConector = document.getElementById("chipSinConector");
 function syncAdminUIState() {
   closeFabMenu();
   if (adminToken) {
+    if (segmentedControlEl) segmentedControlEl.style.display = "flex";
+    setActiveCentralTab("VOIP");
     if (userFabContainer) userFabContainer.style.display = "none";
     if (adminFabContainer) adminFabContainer.style.display = "flex";
     if (chipSinConector) chipSinConector.style.display = "inline-flex";
     adminToggleBtn.innerHTML = "<span>🔓 Cerrar Sesión Admin</span>";
     adminToggleBtn.classList.add("logged-in");
+    loadWorkersFromFirebase();
   } else {
+    if (segmentedControlEl) segmentedControlEl.style.display = "none";
+    currentCentral = "ALL";
     if (adminFabContainer) adminFabContainer.style.display = "none";
     if (userFabContainer) userFabContainer.style.display = "flex";
     if (chipSinConector) chipSinConector.style.display = "none";
@@ -1120,7 +1517,283 @@ document.getElementById("confirmLogin").addEventListener("click", async () => {
   }
 });
 
-// 3. Crear, Editar y Eliminar en Firestore (Con selector de 3 opciones de Departamento)
+// =========================================================
+// GESTIÓN DE PERSONAL / USUARIOS EN FIREBASE (COLECCIÓN: personal)
+// =========================================================
+const workerModal = document.getElementById("workerModal");
+const workerModalTitle = document.getElementById("workerModalTitle");
+const workerDocIdInput = document.getElementById("workerDocId");
+const workerNombreInput = document.getElementById("workerNombre");
+const workerCedulaInput = document.getElementById("workerCedula");
+const workerIdPersonalInput = document.getElementById("workerIdPersonal");
+const registeredWorkersSummary = document.getElementById("registeredWorkersSummary");
+const saveWorkerBtn = document.getElementById("saveWorker");
+
+const workersListModal = document.getElementById("workersListModal");
+const workersListContainer = document.getElementById("workersListContainer");
+const workerSearchInput = document.getElementById("workerSearchInput");
+
+workerCedulaInput.addEventListener("input", () => {
+  workerCedulaInput.value = workerCedulaInput.value.replace(/\D/g, "");
+});
+
+workerIdPersonalInput.addEventListener("input", () => {
+  workerIdPersonalInput.value = workerIdPersonalInput.value.replace(/[^a-zA-Z0-9\-]/g, "");
+});
+
+async function loadWorkersFromFirebase() {
+  if (!navigator.onLine) return;
+
+  if (registeredWorkersSummary) {
+    registeredWorkersSummary.textContent = "Consultando personal en la nube...";
+  }
+
+  try {
+    const headers = adminToken ? { "Authorization": `Bearer ${adminToken}` } : {};
+    const res = await fetchWithTimeout(`${FIRESTORE_PERSONAL_BASE}?pageSize=500`, { headers }, 5000);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message);
+
+    workersData = (data.documents || []).map(doc => {
+      const f = doc.fields || {};
+      return {
+        docId: doc.name.split("/").pop(),
+        nombre: f.nombre?.stringValue || "",
+        cedula: String(f.cedula?.stringValue || "").replace(/\D/g, "").trim(),
+        idPersonal: String(f.idPersonal?.stringValue || "").trim().toUpperCase(),
+        registradoPor: f.registradoPor?.stringValue || ""
+      };
+    });
+
+    workersData.sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
+    try {
+      localStorage.setItem(WORKERS_CACHE_KEY, JSON.stringify(workersData));
+    } catch (e) {}
+    updateWorkersBadge();
+
+    if (registeredWorkersSummary) {
+      registeredWorkersSummary.textContent = `👥 Ver ${workersData.length} ${workersData.length === 1 ? "trabajador registrado" : "trabajadores registrados"}`;
+    }
+  } catch (err) {
+    if (registeredWorkersSummary) {
+      registeredWorkersSummary.textContent = "👥 Ver personal registrado en Firebase";
+    }
+  }
+}
+
+function renderWorkersList() {
+  if (!workersListContainer) return;
+
+  const q = normalizeSearchText(workerSearchQuery).trim();
+  const filtered = workersData.filter(w =>
+    !q ||
+    normalizeSearchText(w.nombre).includes(q) ||
+    normalizeSearchText(w.cedula).includes(q) ||
+    normalizeSearchText(w.idPersonal).includes(q)
+  );
+
+  if (workersData.length === 0) {
+    workersListContainer.innerHTML = `<p style="text-align:center;color:var(--text-secondary);padding:24px 10px;font-size:12.5px;">Aún no hay personal o usuarios registrados en Firebase.</p>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    workersListContainer.innerHTML = `<p style="text-align:center;color:var(--text-secondary);padding:24px 10px;font-size:12.5px;">No se encontraron coincidencias con esa búsqueda.</p>`;
+    return;
+  }
+
+  workersListContainer.innerHTML = filtered.map(w => `
+    <div class="worker-card">
+      <div class="worker-card-info">
+        <div class="worker-card-name">${highlightMatch(w.nombre, workerSearchQuery)}</div>
+        <div class="worker-card-meta">
+          <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.cedula)}', 'Cédula')">CI: ${highlightMatch(w.cedula, workerSearchQuery)}</span>
+          <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.idPersonal)}', 'ID')">ID: ${highlightMatch(w.idPersonal, workerSearchQuery)}</span>
+        </div>
+      </div>
+      <div class="worker-card-actions">
+        <button type="button" class="worker-icon-btn edit" onclick="openEditWorkerModal('${w.docId}')" aria-label="Editar personal">✎</button>
+        <button type="button" class="worker-icon-btn del" onclick="deleteWorkerRecord('${w.docId}')" aria-label="Eliminar personal">✕</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function openWorkersListModal() {
+  closeDrawer();
+  closeFabMenu();
+  workerSearchQuery = "";
+  if (workerSearchInput) workerSearchInput.value = "";
+  workersListContainer.innerHTML = `<p style="text-align:center;color:var(--text-secondary);padding:24px 0;font-size:12.5px;">Cargando personal desde Firebase...</p>`;
+  workersListModal.style.display = "flex";
+  await loadWorkersFromFirebase();
+  renderWorkersList();
+}
+
+document.getElementById("btnOpenWorkersList").addEventListener("click", openWorkersListModal);
+
+registeredWorkersSummary.addEventListener("click", () => {
+  workerModal.style.display = "none";
+  openWorkersListModal();
+});
+
+document.getElementById("closeWorkersListModal").addEventListener("click", () => {
+  workersListModal.style.display = "none";
+});
+
+if (workerSearchInput) {
+  workerSearchInput.addEventListener("input", (e) => {
+    workerSearchQuery = e.target.value;
+    renderWorkersList();
+  });
+}
+
+document.getElementById("btnNewWorkerFromList").addEventListener("click", () => {
+  workersListModal.style.display = "none";
+  openCreateWorkerModal();
+});
+
+function openCreateWorkerModal() {
+  workerModalTitle.textContent = "Registrar Nuevo Personal";
+  workerDocIdInput.value = "";
+  workerNombreInput.value = "";
+  workerCedulaInput.value = "";
+  workerIdPersonalInput.value = "";
+  saveWorkerBtn.textContent = "Guardar Personal";
+  saveWorkerBtn.disabled = false;
+  workerModal.style.display = "flex";
+  loadWorkersFromFirebase();
+}
+
+window.openEditWorkerModal = function(docId) {
+  const worker = workersData.find(w => w.docId === docId);
+  if (!worker) return;
+  workersListModal.style.display = "none";
+  workerModalTitle.textContent = "Editar Personal";
+  workerDocIdInput.value = worker.docId;
+  workerNombreInput.value = worker.nombre;
+  workerCedulaInput.value = worker.cedula;
+  workerIdPersonalInput.value = worker.idPersonal;
+  saveWorkerBtn.textContent = "Actualizar Personal";
+  saveWorkerBtn.disabled = false;
+  workerModal.style.display = "flex";
+};
+
+window.deleteWorkerRecord = async function(docId) {
+  if (!adminToken) return alert("Debes iniciar sesión como Administrador.");
+  const worker = workersData.find(w => w.docId === docId);
+  if (!worker) return;
+
+  if (!confirm(`¿Eliminar a ${worker.nombre} (CI: ${worker.cedula}) de Firebase?`)) {
+    return;
+  }
+
+  try {
+    const res = await fetchWithTimeout(`${FIRESTORE_PERSONAL_BASE}/${docId}`, {
+      method: "DELETE",
+      headers: { "Authorization": `Bearer ${adminToken}` }
+    }, 6000);
+
+    if (res.ok) {
+      logAuditAction(
+        "delete",
+        "PERSONAL ELIMINADO",
+        `${worker.nombre} • CI: ${worker.cedula} • ID: ${worker.idPersonal}`
+      );
+      showToast("Personal eliminado de Firebase");
+      await loadWorkersFromFirebase();
+      renderWorkersList();
+    } else {
+      alert("No se pudo eliminar el registro de personal.");
+    }
+  } catch (err) {
+    alert("Error de conexión con Firestore al eliminar.");
+  }
+};
+
+document.getElementById("btnAddWorker").addEventListener("click", () => {
+  closeFabMenu();
+  openCreateWorkerModal();
+});
+
+document.getElementById("cancelWorker").addEventListener("click", () => {
+  workerModal.style.display = "none";
+});
+
+saveWorkerBtn.addEventListener("click", async () => {
+  if (!adminToken) return alert("Debes iniciar sesión como Administrador.");
+  if (!navigator.onLine) return alert("Necesitas conexión a internet para guardar en Firebase.");
+
+  const editingDocId = workerDocIdInput.value.trim();
+  const nombre = workerNombreInput.value.trim();
+  const cedula = workerCedulaInput.value.replace(/\D/g, "").trim();
+  const idPersonal = workerIdPersonalInput.value.trim().toUpperCase();
+
+  if (!nombre) return alert("Ingresa el nombre completo de la persona.");
+  if (!cedula) return alert("Ingresa la cédula de identidad (solo números).");
+  if (!idPersonal) return alert("Ingresa el ID o ficha del trabajador (números o letras y números).");
+
+  let targetDocId = editingDocId;
+  if (!targetDocId) {
+    const duplicate = workersData.find(
+      w => w.cedula === cedula || w.idPersonal.toUpperCase() === idPersonal
+    );
+    if (duplicate) targetDocId = duplicate.docId;
+  }
+
+  saveWorkerBtn.textContent = "Guardando...";
+  saveWorkerBtn.disabled = true;
+
+  const url = targetDocId
+    ? `${FIRESTORE_PERSONAL_BASE}/${targetDocId}`
+    : FIRESTORE_PERSONAL_BASE;
+
+  const payload = {
+    fields: {
+      nombre: { stringValue: nombre },
+      cedula: { stringValue: cedula },
+      idPersonal: { stringValue: idPersonal },
+      registradoPor: { stringValue: adminEmailLogged || "Administrador" },
+      fechaRegistro: { stringValue: new Date().toISOString() }
+    }
+  };
+
+  try {
+    const res = await fetchWithTimeout(url, {
+      method: targetDocId ? "PATCH" : "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify(payload)
+    }, 6000);
+
+    if (!res.ok) {
+      const errData = await res.json();
+      if (res.status === 403) {
+        alert("Permisos insuficientes en Firestore. Publica las reglas de la colección 'personal' en Firebase Console.");
+      } else {
+        alert("Error al guardar personal en Firebase: " + (errData.error?.message || res.statusText));
+      }
+    } else {
+      logAuditAction(
+        targetDocId ? "update" : "create",
+        targetDocId ? "PERSONAL ACTUALIZADO" : "NUEVO PERSONAL",
+        `${nombre} • CI: ${cedula} • ID: ${idPersonal}`
+      );
+      workerModal.style.display = "none";
+      await loadWorkersFromFirebase();
+      showToast(targetDocId ? `Datos de ${nombre} actualizados` : `Personal ${nombre} registrado en Firebase`);
+    }
+  } catch (err) {
+    alert("Error de conexión con Firestore. Verifica tu salida a internet.");
+  } finally {
+    saveWorkerBtn.textContent = "Guardar Personal";
+    saveWorkerBtn.disabled = false;
+  }
+});
+
+// 3. Crear, Editar y Eliminar Extensiones en Firestore (Con selector de 3 opciones de Departamento)
 const editModal = document.getElementById("editModal");
 const customDeptWrap = document.getElementById("customDeptWrap");
 const editDepartamentoInput = document.getElementById("editDepartamento");
@@ -1668,4 +2341,4 @@ if (closeEasterModal) {
   });
 }
 
-cargarDesdeFirebase();
+initStaffAuthGate();
