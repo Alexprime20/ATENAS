@@ -1,9 +1,10 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.7.1";
-const APP_BUILD = "Build 2026.13";
+const APP_VERSION = "v3.8.0";
+const APP_BUILD = "Build 2026.14";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
+const STAFF_TERMS_ACCEPTED_KEY = "atenas_staff_terms_accepted_v1";
 const PINNED_KEY = "atenas_pinned_extensions_v1";
 const AUDIT_KEY = "atenas_audit_log_v1";
 const FONT_SIZE_KEY = "atenas_font_size_v1";
@@ -24,6 +25,8 @@ let searchQuery = "";
 let adminToken = null;
 let adminEmailLogged = "";
 let activeStaffUser = null;
+let pendingTermsWorker = null;
+let pendingTermsViaBio = false;
 let toastTimer = null;
 let pendingImportRows = [];
 let pendingDeleteId = null;
@@ -241,6 +244,138 @@ function highlightMatch(text, query) {
 }
 
 // =========================================================
+// CONSENTIMIENTO OBLIGATORIO DE CONFIDENCIALIDAD (PRIMERA VEZ)
+// =========================================================
+const termsConsentGate = document.getElementById("termsConsentGate");
+const termsWorkerGreeting = document.getElementById("termsWorkerGreeting");
+const termsScrollBox = document.getElementById("termsScrollBox");
+const termsAcceptCheckbox = document.getElementById("termsAcceptCheckbox");
+const btnAcceptTerms = document.getElementById("btnAcceptTerms");
+const btnDeclineTerms = document.getElementById("btnDeclineTerms");
+
+function getLocalAcceptedTermsMap() {
+  try {
+    const raw = localStorage.getItem(STAFF_TERMS_ACCEPTED_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveLocalAcceptedTerms(cedula, timestamp) {
+  try {
+    const map = getLocalAcceptedTermsMap();
+    map[String(cedula).trim()] = {
+      accepted: true,
+      version: APP_VERSION,
+      acceptedAt: timestamp
+    };
+    localStorage.setItem(STAFF_TERMS_ACCEPTED_KEY, JSON.stringify(map));
+  } catch (e) {}
+}
+
+function hasWorkerAcceptedTerms(worker) {
+  if (!worker || !worker.cedula) return false;
+  if (worker.terminosAceptados === true) return true;
+  const localMap = getLocalAcceptedTermsMap();
+  return Boolean(localMap[String(worker.cedula).trim()]?.accepted);
+}
+
+async function persistWorkerTermsAcceptance(worker) {
+  const acceptedAt = new Date().toISOString();
+  saveLocalAcceptedTerms(worker.cedula, acceptedAt);
+
+  if (worker.docId && navigator.onLine) {
+    try {
+      const patchUrl = `${FIRESTORE_PERSONAL_BASE}/${worker.docId}?updateMask.fieldPaths=terminosAceptados&updateMask.fieldPaths=fechaAceptacionTerminos&updateMask.fieldPaths=versionTerminos`;
+      await fetchWithTimeout(patchUrl, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: {
+            terminosAceptados: { booleanValue: true },
+            fechaAceptacionTerminos: { stringValue: acceptedAt },
+            versionTerminos: { stringValue: APP_VERSION }
+          }
+        })
+      }, 5000);
+    } catch (e) {}
+  }
+
+  worker.terminosAceptados = true;
+  const idx = workersData.findIndex(w => w.cedula === worker.cedula);
+  if (idx !== -1) {
+    workersData[idx].terminosAceptados = true;
+    try {
+      localStorage.setItem(WORKERS_CACHE_KEY, JSON.stringify(workersData));
+    } catch (e) {}
+  }
+}
+
+function showTermsConsentModal(worker, viaBiometrics = false) {
+  pendingTermsWorker = worker;
+  pendingTermsViaBio = viaBiometrics;
+  if (termsWorkerGreeting) {
+    termsWorkerGreeting.textContent = `${worker.nombre} • CI: ${worker.cedula}`;
+  }
+  if (termsAcceptCheckbox) {
+    termsAcceptCheckbox.checked = false;
+  }
+  if (btnAcceptTerms) {
+    btnAcceptTerms.disabled = true;
+    btnAcceptTerms.textContent = "Aceptar y Continuar";
+  }
+  if (termsScrollBox) {
+    termsScrollBox.scrollTop = 0;
+  }
+  if (termsConsentGate) {
+    termsConsentGate.style.display = "flex";
+  }
+}
+
+if (termsAcceptCheckbox && btnAcceptTerms) {
+  termsAcceptCheckbox.addEventListener("change", () => {
+    btnAcceptTerms.disabled = !termsAcceptCheckbox.checked;
+  });
+}
+
+if (btnAcceptTerms) {
+  btnAcceptTerms.addEventListener("click", async () => {
+    if (!pendingTermsWorker || !termsAcceptCheckbox?.checked) return;
+
+    btnAcceptTerms.disabled = true;
+    btnAcceptTerms.textContent = "Registrando consentimiento...";
+
+    const worker = pendingTermsWorker;
+    const viaBio = pendingTermsViaBio;
+    await persistWorkerTermsAcceptance(worker);
+
+    pendingTermsWorker = null;
+    if (termsConsentGate) {
+      termsConsentGate.style.display = "none";
+    }
+    completeWorkerUnlock(worker, viaBio);
+  });
+}
+
+if (btnDeclineTerms) {
+  btnDeclineTerms.addEventListener("click", async () => {
+    pendingTermsWorker = null;
+    if (termsConsentGate) {
+      termsConsentGate.style.display = "none";
+    }
+    activeStaffUser = null;
+    if (staffLoginIdInput) staffLoginIdInput.value = "";
+    resetPasswordVisibility(staffAuthGate);
+    await refreshBiometricGateUI();
+    if (staffAuthGate) {
+      staffAuthGate.classList.remove("unlocked");
+    }
+    showToast("Debes aceptar los términos institucionales para ingresar");
+  });
+}
+
+// =========================================================
 // ACCESO OBLIGATORIO DE PERSONAL Y BIOMETRÍA (HUELLA / ROSTRO)
 // =========================================================
 const staffAuthGate = document.getElementById("staffAuthGate");
@@ -298,7 +433,8 @@ function saveBiometricProfile(worker) {
       docId: worker.docId || "",
       nombre: worker.nombre,
       cedula: worker.cedula,
-      idPersonal: worker.idPersonal
+      idPersonal: worker.idPersonal,
+      terminosAceptados: hasWorkerAcceptedTerms(worker)
     }));
   } catch (e) {}
 }
@@ -352,7 +488,8 @@ async function fetchWorkersDirectory() {
         nombre: f.nombre?.stringValue || "",
         cedula: String(f.cedula?.stringValue || "").replace(/\D/g, "").trim(),
         idPersonal: String(f.idPersonal?.stringValue || "").trim().toUpperCase(),
-        registradoPor: f.registradoPor?.stringValue || ""
+        registradoPor: f.registradoPor?.stringValue || "",
+        terminosAceptados: Boolean(f.terminosAceptados?.booleanValue)
       };
     });
 
@@ -426,7 +563,7 @@ function updateActiveWorkerDrawerUI() {
   }
 }
 
-function unlockApplicationForWorker(worker, viaBiometrics = false) {
+function completeWorkerUnlock(worker, viaBiometrics = false) {
   activeStaffUser = worker;
   updateActiveWorkerDrawerUI();
   resetPasswordVisibility(staffAuthGate);
@@ -440,6 +577,14 @@ function unlockApplicationForWorker(worker, viaBiometrics = false) {
       ? `Acceso biométrico • Bienvenido, ${worker.nombre.split(" ")[0]}`
       : `Bienvenido, ${worker.nombre.split(" ")[0]}`
   );
+}
+
+function unlockApplicationForWorker(worker, viaBiometrics = false) {
+  if (!hasWorkerAcceptedTerms(worker)) {
+    showTermsConsentModal(worker, viaBiometrics);
+    return;
+  }
+  completeWorkerUnlock(worker, viaBiometrics);
 }
 
 async function triggerBiometricLogin(autoTriggered = false) {
@@ -1206,7 +1351,7 @@ document.getElementById("openTermsBtn").addEventListener("click", () => {
   closeDrawer();
   legalModalTitle.textContent = "Aviso Legal y Condiciones";
   legalModalBody.innerHTML = `
-    <p><strong>1. Uso Autorizado:</strong> El acceso y consulta del directorio está destinado al personal activo y autorizado de CORPOELEC Falcón para fines estrictamente laborales y de soporte técnico.</p>
+    <p><strong>1. Uso Exclusivo Institucional:</strong> La información mostrada en ATENAS es estrictamente confidencial y propiedad de CORPOELEC Falcón. Queda prohibida su divulgación externa, captura para difusión no autorizada o entrega a terceros.</p>
     <p><strong>2. Modificación de Registros:</strong> La creación, edición o eliminación de extensiones está restringida exclusivamente al personal administrador debidamente autenticado.</p>
     <p><strong>3. Propiedad del Desarrollo:</strong> Proyecto desarrollado bajo estándares de ingeniería de sistemas para la gestión de telecomunicaciones internas (${APP_VERSION}).</p>
   `;
@@ -1561,7 +1706,8 @@ async function loadWorkersFromFirebase() {
         nombre: f.nombre?.stringValue || "",
         cedula: String(f.cedula?.stringValue || "").replace(/\D/g, "").trim(),
         idPersonal: String(f.idPersonal?.stringValue || "").trim().toUpperCase(),
-        registradoPor: f.registradoPor?.stringValue || ""
+        registradoPor: f.registradoPor?.stringValue || "",
+        terminosAceptados: Boolean(f.terminosAceptados?.booleanValue)
       };
     });
 
@@ -1609,6 +1755,7 @@ function renderWorkersList() {
         <div class="worker-card-meta">
           <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.cedula)}', 'Cédula')">CI: ${highlightMatch(w.cedula, workerSearchQuery)}</span>
           <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.idPersonal)}', 'ID')">ID: ${highlightMatch(w.idPersonal, workerSearchQuery)}</span>
+          <span class="worker-meta-tag">${w.terminosAceptados ? "✓ Términos" : "Pendiente"}</span>
         </div>
       </div>
       <div class="worker-card-actions">
@@ -1734,11 +1881,18 @@ saveWorkerBtn.addEventListener("click", async () => {
   if (!idPersonal) return alert("Ingresa el ID o ficha del trabajador (números o letras y números).");
 
   let targetDocId = editingDocId;
+  let existingAccepted = false;
   if (!targetDocId) {
     const duplicate = workersData.find(
       w => w.cedula === cedula || w.idPersonal.toUpperCase() === idPersonal
     );
-    if (duplicate) targetDocId = duplicate.docId;
+    if (duplicate) {
+      targetDocId = duplicate.docId;
+      existingAccepted = Boolean(duplicate.terminosAceptados);
+    }
+  } else {
+    const currentRecord = workersData.find(w => w.docId === targetDocId);
+    existingAccepted = Boolean(currentRecord?.terminosAceptados);
   }
 
   saveWorkerBtn.textContent = "Guardando...";
@@ -1754,7 +1908,8 @@ saveWorkerBtn.addEventListener("click", async () => {
       cedula: { stringValue: cedula },
       idPersonal: { stringValue: idPersonal },
       registradoPor: { stringValue: adminEmailLogged || "Administrador" },
-      fechaRegistro: { stringValue: new Date().toISOString() }
+      fechaRegistro: { stringValue: new Date().toISOString() },
+      terminosAceptados: { booleanValue: existingAccepted }
     }
   };
 

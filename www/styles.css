@@ -396,6 +396,126 @@ body {
   color: var(--text-secondary);
 }
 
+/* =========================================================
+   MODAL OBLIGATORIO DE CONFIDENCIALIDAD Y CONSENTIMIENTO
+   ========================================================= */
+.terms-gate-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 1650;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.terms-gate-card {
+  width: 100%;
+  max-width: 400px;
+  max-height: 88vh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 26px;
+  padding: 22px 20px 18px;
+  box-shadow: 0 28px 60px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 9px;
+  animation: modalPop 0.35s var(--spring-ease);
+}
+
+.terms-gate-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--accent-blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.terms-gate-title {
+  font-size: 17.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.terms-gate-worker {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-blue);
+}
+
+.terms-scroll-box {
+  width: 100%;
+  max-height: 36vh;
+  overflow-y: auto;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 15px;
+  padding: 13px 14px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.52;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  scrollbar-width: thin;
+}
+
+.terms-scroll-box::-webkit-scrollbar {
+  display: block;
+  width: 4px;
+}
+
+.terms-scroll-box::-webkit-scrollbar-thumb {
+  background: rgba(142, 142, 147, 0.35);
+  border-radius: 99px;
+}
+
+.terms-scroll-box strong {
+  color: var(--text-primary);
+}
+
+.terms-consent-check-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 4px 2px;
+  user-select: none;
+}
+
+.terms-consent-check-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  accent-color: var(--accent-blue);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.terms-gate-actions {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  margin-top: 2px;
+}
+
 /* Tarjeta de sesión activa en la barra lateral */
 .active-worker-card {
   display: flex;

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ATENAS — CORPOELEC Falcón</title>
-  <link rel="stylesheet" href="styles.css?v=3.7.0">
+  <link rel="stylesheet" href="styles.css?v=3.8.0">
   <!-- Librería SheetJS para leer y generar archivos Excel (.xlsx / .xls / .csv) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -76,6 +76,46 @@
 
       <div class="staff-gate-footer">
         <span id="gateConnectionStatus">Conectando con servidor...</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL OBLIGATORIO DE CONFIDENCIALIDAD Y USO EXCLUSIVO
+       (Aparece una sola vez en el primer inicio de sesión)
+       ========================================================= -->
+  <div id="termsConsentGate" class="terms-gate-overlay" style="display:none;">
+    <div class="terms-gate-card">
+      <div class="terms-gate-badge">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="M9 12l2 2 4-4"></path>
+        </svg>
+      </div>
+      <span class="staff-gate-pill">ACUERDO DE CONFIDENCIALIDAD • ATIT</span>
+      <h2 class="terms-gate-title">Términos y Condiciones de Uso Institucional</h2>
+      <p class="terms-gate-worker" id="termsWorkerGreeting">Trabajador: ---</p>
+
+      <div id="termsScrollBox" class="terms-scroll-box">
+        <p><strong>1. Propiedad y Uso Exclusivo Institucional:</strong> La plataforma <strong>ATENAS</strong> y la totalidad de la información contenida en ella —incluyendo números de extensiones telefónicas (VoIP y BP250), ubicaciones de nodos, gerencias, divisiones operativas y asignaciones de personal de <strong>CORPOELEC Región Falcón</strong>— constituyen activos de información interna de carácter estrictamente confidencial y de uso exclusivo para fines laborales y operativos dentro de la corporación.</p>
+
+        <p><strong>2. Prohibición Expresa de Divulgación:</strong> Queda terminantemente prohibido extraer, fotografiar, capturar pantalla para difusión externa, reenviar, publicar en redes sociales, compartir con terceros ajenos a la institución o utilizar con fines comerciales, personales o no autorizados los datos consultados en este directorio.</p>
+
+        <p><strong>3. Trazabilidad y Responsabilidad Individual:</strong> El acceso se realiza mediante credenciales personales e intransferibles (Cédula de Identidad e ID institucional) y autenticación biométrica vinculada al dispositivo del trabajador. Cada usuario es responsable directo del resguardo de su sesión y del uso ético de la información a la que accede.</p>
+
+        <p><strong>4. Seguridad de la Infraestructura de Telecomunicaciones:</strong> El uso indebido de las extensiones o la filtración de la estructura interna de comunicaciones de la División de Automatización, Tecnología de la Información y Telecomunicaciones (<strong>ATIT</strong>) compromete la continuidad operativa del servicio eléctrico y podrá acarrear las sanciones administrativas y legales previstas en la normativa interna vigente.</p>
+
+        <p><strong>5. Consentimiento Informado:</strong> Al marcar la casilla inferior y presionar <em>"Aceptar y Continuar"</em>, usted declara haber leído, comprendido y aceptado íntegramente estas condiciones de confidencialidad y uso exclusivo institucional.</p>
+      </div>
+
+      <label class="terms-consent-check-row">
+        <input type="checkbox" id="termsAcceptCheckbox">
+        <span>He leído y acepto los términos de confidencialidad y me comprometo a no divulgar la información interna de CORPOELEC.</span>
+      </label>
+
+      <div class="terms-gate-actions">
+        <button type="button" id="btnDeclineTerms" class="btn-secondary">Rechazar y Salir</button>
+        <button type="button" id="btnAcceptTerms" class="btn-primary" disabled>Aceptar y Continuar</button>
       </div>
     </div>
   </div>
@@ -207,11 +247,11 @@
       <div class="drawer-card-group version-card">
         <div class="version-row">
           <span class="version-label">Versión de la App</span>
-          <span id="appVersionBadge" class="version-pill">v3.7.0</span>
+          <span id="appVersionBadge" class="version-pill">v3.8.0</span>
         </div>
         <div class="version-sub-row" id="buildTriggerRow" style="cursor:pointer;user-select:none;">
           <span>Compilación</span>
-          <span id="appBuildNumber">Build 2026.13</span>
+          <span id="appBuildNumber">Build 2026.14</span>
         </div>
       </div>
     </div>
@@ -599,6 +639,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3.7.0"></script>
+  <script src="app.js?v=3.8.0"></script>
 </body>
 </html>

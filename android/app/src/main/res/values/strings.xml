@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">CORPODIRECT</string>
-    <string name="title_activity_main">CORPODIRECT</string>
+    <string name="app_name">ATENAS</string>
+    <string name="title_activity_main">ATENAS</string>
     <string name="package_name">ve.gob.corpoelec.falcon.corpodirect</string>
     <string name="custom_url_scheme">ve.gob.corpoelec.falcon.corpodirect</string>
 </resources>
