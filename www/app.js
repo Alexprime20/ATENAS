@@ -1,6 +1,6 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.8.0";
-const APP_BUILD = "Build 2026.14";
+const APP_VERSION = "v3.9.0";
+const APP_BUILD = "Build 2026.15";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
@@ -8,6 +8,7 @@ const STAFF_TERMS_ACCEPTED_KEY = "atenas_staff_terms_accepted_v1";
 const PINNED_KEY = "atenas_pinned_extensions_v1";
 const AUDIT_KEY = "atenas_audit_log_v1";
 const FONT_SIZE_KEY = "atenas_font_size_v1";
+const INACTIVITY_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutos de inactividad o segundo plano
 
 // Credenciales reales de tu proyecto Firebase (directorio-corpoelec)
 const PROJECT_ID = "directorio-corpoelec";
@@ -28,6 +29,9 @@ let activeStaffUser = null;
 let pendingTermsWorker = null;
 let pendingTermsViaBio = false;
 let toastTimer = null;
+let inactivityTimer = null;
+let lastActivityTimestamp = Date.now();
+let backgroundStartedAt = null;
 let pendingImportRows = [];
 let pendingDeleteId = null;
 let currentDeptMode = "CUSTOM";
@@ -46,6 +50,74 @@ const segmentedControlEl = document.getElementById("segmentedControl");
 const segmentIndicator = document.getElementById("segmentIndicator");
 const userFabContainer = document.getElementById("userFabContainer");
 const btnUserRefresh = document.getElementById("btnUserRefresh");
+
+// =========================================================
+// UTILIDADES DE PRIVACIDAD Y MARCACIÓN EXTERNA DESDE CELULAR
+// =========================================================
+function censorWorkerName(fullName) {
+  const clean = String(fullName || "").trim();
+  if (!clean) return "T********r";
+
+  return clean
+    .split(/\s+/)
+    .map(word => {
+      if (word.length <= 1) return "*";
+      if (word.length === 2) return word[0] + "*";
+      return word[0] + "*".repeat(word.length - 2) + word[word.length - 1];
+    })
+    .join(" ");
+}
+
+function buildExternalDialNumber(tipo, rawExtension) {
+  const digits = String(rawExtension || "").replace(/\D/g, "");
+  if (!digits) return "";
+
+  const cleanTipo = String(tipo || "VOIP").trim().toUpperCase();
+
+  // Si ya viene con código de área completo (0268...)
+  if (digits.startsWith("0268") && digits.length >= 11) {
+    return digits;
+  }
+
+  if (cleanTipo === "VOIP") {
+    // Regla VoIP: 484xx -> 026825084xx (últimos 4 dígitos si empieza en 484)
+    if (digits.length === 5 && digits.startsWith("4")) {
+      return `0268250${digits.slice(1)}`;
+    }
+    if (digits.length === 4) {
+      return `0268250${digits}`;
+    }
+    return `0268250${digits.slice(-4)}`;
+  }
+
+  if (cleanTipo === "BP250") {
+    // Regla BP250: 41xx -> 026840041xx | 42xx -> 026840042xx
+    if (digits.length === 4) {
+      return `0268400${digits}`;
+    }
+    if (digits.length === 5 && digits.startsWith("4")) {
+      return `0268400${digits.slice(1)}`;
+    }
+    return `0268400${digits.slice(-4)}`;
+  }
+
+  return digits;
+}
+
+window.dialExternalExtension = function(tipo, rawExtension) {
+  const fullNumber = buildExternalDialNumber(tipo, rawExtension);
+  if (!fullNumber) return;
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(fullNumber).catch(() => {});
+  }
+
+  showToast(`📞 ${fullNumber} copiado • Abriendo teléfono...`);
+
+  setTimeout(() => {
+    window.location.href = `tel:${fullNumber}`;
+  }, 160);
+};
 
 // =========================================================
 // CONTROL DE TAMAÑO DE TEXTO (ACCESIBILIDAD ADULTOS MAYORES)
@@ -244,6 +316,121 @@ function highlightMatch(text, query) {
 }
 
 // =========================================================
+// CIERRE AUTOMÁTICO POR INACTIVIDAD O SEGUNDO PLANO (3 MINUTOS)
+// =========================================================
+function stopInactivityMonitor() {
+  clearTimeout(inactivityTimer);
+  inactivityTimer = null;
+  backgroundStartedAt = null;
+}
+
+async function lockSessionForInactivity() {
+  stopInactivityMonitor();
+  if (!activeStaffUser && !adminToken) return;
+
+  closeDrawer();
+  closeFabMenu();
+
+  // Cerrar cualquier modal abierto
+  document.querySelectorAll(".modal").forEach(m => {
+    m.style.display = "none";
+  });
+  if (termsConsentGate) termsConsentGate.style.display = "none";
+  pendingTermsWorker = null;
+
+  if (adminToken) {
+    adminToken = null;
+    adminEmailLogged = "";
+    syncAdminUIState();
+  }
+
+  activeStaffUser = null;
+  if (staffLoginCedulaInput) staffLoginCedulaInput.value = "";
+  if (staffLoginIdInput) staffLoginIdInput.value = "";
+  resetPasswordVisibility(staffAuthGate);
+  await refreshBiometricGateUI();
+
+  if (staffAuthGate) {
+    staffAuthGate.classList.remove("unlocked");
+  }
+
+  showToast("Sesión cerrada por inactividad (3 min)");
+}
+
+function resetInactivityTimer() {
+  lastActivityTimestamp = Date.now();
+  clearTimeout(inactivityTimer);
+
+  if (!activeStaffUser) return;
+
+  inactivityTimer = setTimeout(() => {
+    lockSessionForInactivity();
+  }, INACTIVITY_TIMEOUT_MS);
+}
+
+function initInactivitySecurity() {
+  const activityEvents = ["touchstart", "touchmove", "click", "keydown", "input", "scroll"];
+  activityEvents.forEach(evtName => {
+    window.addEventListener(evtName, () => {
+      if (activeStaffUser) {
+        resetInactivityTimer();
+      }
+    }, { passive: true, capture: true });
+  });
+
+  // Control cuando la aplicación pasa a segundo plano o se apaga la pantalla
+  document.addEventListener("visibilitychange", () => {
+    if (!activeStaffUser) return;
+
+    if (document.hidden) {
+      backgroundStartedAt = Date.now();
+      clearTimeout(inactivityTimer);
+      inactivityTimer = setTimeout(() => {
+        lockSessionForInactivity();
+      }, INACTIVITY_TIMEOUT_MS);
+    } else {
+      const elapsedBg = backgroundStartedAt ? Date.now() - backgroundStartedAt : 0;
+      const elapsedTotal = Date.now() - lastActivityTimestamp;
+      backgroundStartedAt = null;
+
+      if (elapsedBg >= INACTIVITY_TIMEOUT_MS || elapsedTotal >= INACTIVITY_TIMEOUT_MS) {
+        lockSessionForInactivity();
+      } else {
+        resetInactivityTimer();
+      }
+    }
+  });
+
+  // Eventos nativos de Capacitor Android (appStateChange)
+  const capApp = window.Capacitor?.Plugins?.App;
+  if (capApp && typeof capApp.addListener === "function") {
+    capApp.addListener("appStateChange", ({ isActive }) => {
+      if (!activeStaffUser) return;
+
+      if (!isActive) {
+        backgroundStartedAt = Date.now();
+        clearTimeout(inactivityTimer);
+        inactivityTimer = setTimeout(() => {
+          lockSessionForInactivity();
+        }, INACTIVITY_TIMEOUT_MS);
+      } else {
+        const elapsedBg = backgroundStartedAt ? Date.now() - backgroundStartedAt : 0;
+        const elapsedTotal = Date.now() - lastActivityTimestamp;
+        backgroundStartedAt = null;
+
+        if (elapsedBg >= INACTIVITY_TIMEOUT_MS || elapsedTotal >= INACTIVITY_TIMEOUT_MS) {
+          lockSessionForInactivity();
+        } else {
+          resetInactivityTimer();
+        }
+      }
+    });
+  }
+}
+
+initInactivitySecurity();
+
+// =========================================================
 // CONSENTIMIENTO OBLIGATORIO DE CONFIDENCIALIDAD (PRIMERA VEZ)
 // =========================================================
 const termsConsentGate = document.getElementById("termsConsentGate");
@@ -360,6 +547,7 @@ if (btnAcceptTerms) {
 
 if (btnDeclineTerms) {
   btnDeclineTerms.addEventListener("click", async () => {
+    stopInactivityMonitor();
     pendingTermsWorker = null;
     if (termsConsentGate) {
       termsConsentGate.style.display = "none";
@@ -388,7 +576,6 @@ const gateConnectionStatus = document.getElementById("gateConnectionStatus");
 
 const biometricQuickBox = document.getElementById("biometricQuickBox");
 const bioSavedNameEl = document.getElementById("bioSavedName");
-const bioSavedCedulaEl = document.getElementById("bioSavedCedula");
 const btnBiometricUnlock = document.getElementById("btnBiometricUnlock");
 const bioUnlockBtnText = document.getElementById("bioUnlockBtnText");
 
@@ -520,8 +707,7 @@ async function refreshBiometricGateUI() {
     return;
   }
 
-  if (bioSavedNameEl) bioSavedNameEl.textContent = savedBio.nombre;
-  if (bioSavedCedulaEl) bioSavedCedulaEl.textContent = `CI: ${savedBio.cedula}`;
+  if (bioSavedNameEl) bioSavedNameEl.textContent = censorWorkerName(savedBio.nombre);
   if (biometricQuickBox) biometricQuickBox.style.display = "flex";
 
   const bioPlugin = getBiometricPlugin();
@@ -559,7 +745,7 @@ function updateActiveWorkerDrawerUI() {
   if (drawerBioStatusDesc) {
     drawerBioStatusDesc.textContent = isBioEnabledForCurrent
       ? "Activo para este dispositivo"
-      : "Desactivado (pedirá Cédula e ID)";
+      : "Desactivado (pedirá Usuario y Clave)";
   }
 }
 
@@ -571,6 +757,7 @@ function completeWorkerUnlock(worker, viaBiometrics = false) {
   if (staffAuthGate) {
     staffAuthGate.classList.add("unlocked");
   }
+  resetInactivityTimer();
   cargarDesdeFirebase();
   showToast(
     viaBiometrics
@@ -603,8 +790,8 @@ async function triggerBiometricLogin(autoTriggered = false) {
 
   try {
     await authFn.call(bioPlugin, {
-      reason: `Verifica tu identidad para entrar como ${savedBio.nombre}`,
-      cancelTitle: "Usar Cédula e ID",
+      reason: `Verifica tu identidad para entrar como ${censorWorkerName(savedBio.nombre)}`,
+      cancelTitle: "Usar Usuario y Clave",
       allowDeviceCredential: true,
       iosFallbackTitle: "Usar Código"
     });
@@ -648,12 +835,12 @@ if (staffLoginForm) {
     const cedula = (staffLoginCedulaInput?.value || "").replace(/\D/g, "").trim();
     const idPersonal = (staffLoginIdInput?.value || "").trim().toUpperCase();
 
-    if (!cedula) return alert("Ingresa tu número de Cédula de Identidad.");
-    if (!idPersonal) return alert("Ingresa tu ID de Trabajador / Ficha.");
+    if (!cedula) return alert("Ingresa tu usuario.");
+    if (!idPersonal) return alert("Ingresa tu contraseña.");
 
     if (btnStaffLoginSubmit) {
       btnStaffLoginSubmit.disabled = true;
-      btnStaffLoginSubmit.textContent = "Verificando en padrón...";
+      btnStaffLoginSubmit.textContent = "Verificando...";
     }
 
     try {
@@ -669,7 +856,7 @@ if (staffLoginForm) {
       );
 
       if (!matchedWorker) {
-        alert("Cédula o ID de trabajador incorrectos. Verifica tus datos con el área de Telecomunicaciones (ATIT).");
+        alert("Usuario o contraseña incorrectos. Verifica tus datos con el área de Telecomunicaciones (ATIT).");
         return;
       }
 
@@ -709,6 +896,7 @@ if (drawerBiometricToggle) {
 
 if (btnStaffLogout) {
   btnStaffLogout.addEventListener("click", async () => {
+    stopInactivityMonitor();
     closeDrawer();
     if (adminToken) {
       adminToken = null;
@@ -1148,14 +1336,14 @@ function renderList(resetScroll = false) {
 
     return `
       <div class="swipe-wrapper">
-        <div class="swipe-bg-left">✓ Copiar Ext.</div>
+        <div class="swipe-bg-left">📞 Llamar</div>
         ${adminToken ? `
           <div class="swipe-bg-right">
             <button type="button" class="swipe-action-pill edit" onclick="openEditModal('${item.id}')">Editar</button>
             <button type="button" class="swipe-action-pill del" onclick="openDeleteModal('${item.id}')">Borrar</button>
           </div>
         ` : ""}
-        <div class="ext-card ${cardClass}" data-ext="${escapeHtml(item.extension)}" data-id="${item.id}">
+        <div class="ext-card ${cardClass}" data-ext="${escapeHtml(item.extension)}" data-tipo="${escapeHtml(item.tipo)}" data-id="${item.id}">
           <div class="phone-icon">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
@@ -1213,7 +1401,7 @@ function attachSwipeHandlers() {
 
       moved = true;
       const maxLeft = adminToken ? -136 : 0;
-      const maxRight = 95;
+      const maxRight = 105;
       currentX = Math.max(maxLeft, Math.min(maxRight, dx));
       card.style.transform = `translateX(${currentX}px)`;
     }, { passive: true });
@@ -1224,7 +1412,7 @@ function attachSwipeHandlers() {
       isSwiping = false;
 
       if (currentX > 65) {
-        copyExtension(card.dataset.ext);
+        dialExternalExtension(card.dataset.tipo, card.dataset.ext);
         card.style.transform = "translateX(0px)";
       } else if (adminToken && currentX < -65) {
         card.style.transform = "translateX(-132px)";
@@ -1340,7 +1528,7 @@ document.getElementById("openPrivacyBtn").addEventListener("click", () => {
   closeDrawer();
   legalModalTitle.textContent = "Política de Privacidad";
   legalModalBody.innerHTML = `
-    <p><strong>1. Alcance Institucional:</strong> ATENAS es una herramienta de consulta interna desarrollada para optimizar la comunicación operativa de CORPOELEC Región Falcón.</p>
+    <p><strong>1. Alcance Institucional:</strong> ATENAS es una herramienta de consulta interna desarrollada para optimizar la comunicación operativa de CORPOELEC Falcón.</p>
     <p><strong>2. Tratamiento de Datos:</strong> La información mostrada corresponde exclusivamente a extensiones telefónicas institucionales (VoIP y BP250), departamentos y asignaciones de cargo autorizadas por el área de Telecomunicaciones (ATIT).</p>
     <p><strong>3. Seguridad y Almacenamiento:</strong> Los registros se sincronizan mediante conexión cifrada con Cloud Firestore y respaldo local en el dispositivo para consulta sin conexión.</p>
   `;
@@ -1753,7 +1941,7 @@ function renderWorkersList() {
       <div class="worker-card-info">
         <div class="worker-card-name">${highlightMatch(w.nombre, workerSearchQuery)}</div>
         <div class="worker-card-meta">
-          <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.cedula)}', 'Cédula')">CI: ${highlightMatch(w.cedula, workerSearchQuery)}</span>
+          <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.cedula)}', 'Usuario')">CI: ${highlightMatch(w.cedula, workerSearchQuery)}</span>
           <span class="worker-meta-tag" onclick="copyTextValue('${escapeHtml(w.idPersonal)}', 'ID')">ID: ${highlightMatch(w.idPersonal, workerSearchQuery)}</span>
           <span class="worker-meta-tag">${w.terminosAceptados ? "✓ Términos" : "Pendiente"}</span>
         </div>
@@ -1831,7 +2019,7 @@ window.deleteWorkerRecord = async function(docId) {
   const worker = workersData.find(w => w.docId === docId);
   if (!worker) return;
 
-  if (!confirm(`¿Eliminar a ${worker.nombre} (CI: ${worker.cedula}) de Firebase?`)) {
+  if (!confirm(`¿Eliminar a ${worker.nombre} de Firebase?`)) {
     return;
   }
 
@@ -1877,8 +2065,8 @@ saveWorkerBtn.addEventListener("click", async () => {
   const idPersonal = workerIdPersonalInput.value.trim().toUpperCase();
 
   if (!nombre) return alert("Ingresa el nombre completo de la persona.");
-  if (!cedula) return alert("Ingresa la cédula de identidad (solo números).");
-  if (!idPersonal) return alert("Ingresa el ID o ficha del trabajador (números o letras y números).");
+  if (!cedula) return alert("Ingresa el usuario (solo números).");
+  if (!idPersonal) return alert("Ingresa la contraseña o ID del trabajador.");
 
   let targetDocId = editingDocId;
   let existingAccepted = false;
@@ -2271,8 +2459,8 @@ document.getElementById("btnDownloadTemplate").addEventListener("click", () => {
   ];
 
   const sampleBp250 = [
-    { Extension: "2105", Departamento: "DISTRIBUCION", Usuario: "SALA DE CONTROL" },
-    { Extension: "2106", Departamento: "SIN CONECTOR", Usuario: "Por revisar" }
+    { Extension: "4105", Departamento: "DISTRIBUCION", Usuario: "SALA DE CONTROL" },
+    { Extension: "4206", Departamento: "SIN CONECTOR", Usuario: "Por revisar" }
   ];
 
   const wsVoip = XLSX.utils.json_to_sheet(sampleVoip);

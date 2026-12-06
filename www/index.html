@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ATENAS — CORPOELEC Falcón</title>
-  <link rel="stylesheet" href="styles.css?v=3.8.0">
+  <link rel="stylesheet" href="styles.css?v=3.9.0">
   <!-- Librería SheetJS para leer y generar archivos Excel (.xlsx / .xls / .csv) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -23,17 +23,16 @@
       <div class="staff-gate-logo">
         <img src="logo-corpoelec.png" alt="CORPOELEC" class="corpo-logo-img">
       </div>
-      <span class="staff-gate-pill">CORPOELEC • REGIÓN FALCÓN</span>
+      <span class="staff-gate-pill">CORPOELEC FALCÓN</span>
       <h2 class="staff-gate-title">ATENAS</h2>
-      <p class="staff-gate-subtitle" id="staffGateSubtitle">Ingresa con tu Cédula e ID institucional para acceder al directorio.</p>
+      <p class="staff-gate-subtitle" id="staffGateSubtitle">Ingresa tus credenciales institucionales para acceder al directorio.</p>
 
-      <!-- Acceso Rápido Biométrico (Solo visible si ya inició sesión antes y guardó su huella/rostro) -->
+      <!-- Acceso Rápido Biométrico (Nombre censurado y sin cédula visible) -->
       <div id="biometricQuickBox" class="biometric-quick-box" style="display:none;">
         <div class="bio-saved-user">
           <span class="bio-user-avatar">👤</span>
           <div class="bio-user-meta">
-            <strong id="bioSavedName">Trabajador</strong>
-            <span id="bioSavedCedula">CI: ---</span>
+            <strong id="bioSavedName">T********r</strong>
           </div>
         </div>
         <button type="button" id="btnBiometricUnlock" class="bio-unlock-btn">
@@ -55,13 +54,13 @@
 
       <form id="staffLoginForm" class="staff-login-form" autocomplete="off">
         <div class="staff-input-group">
-          <label for="staffLoginCedula">Usuario (Cédula de Identidad)</label>
-          <input type="text" id="staffLoginCedula" inputmode="numeric" placeholder="Ej: 30714161" required>
+          <label for="staffLoginCedula">Usuario</label>
+          <input type="text" id="staffLoginCedula" inputmode="numeric" placeholder="Ingresa tu usuario" required>
         </div>
 
         <div class="staff-input-group">
-          <label for="staffLoginId">Contraseña (ID de Trabajador / Ficha)</label>
-          <input type="password" id="staffLoginId" placeholder="Ingresa tu ID institucional" required>
+          <label for="staffLoginId">Contraseña</label>
+          <input type="password" id="staffLoginId" placeholder="Ingresa tu contraseña" required>
         </div>
 
         <label class="bio-remember-row" id="bioRememberRow">
@@ -97,11 +96,11 @@
       <p class="terms-gate-worker" id="termsWorkerGreeting">Trabajador: ---</p>
 
       <div id="termsScrollBox" class="terms-scroll-box">
-        <p><strong>1. Propiedad y Uso Exclusivo Institucional:</strong> La plataforma <strong>ATENAS</strong> y la totalidad de la información contenida en ella —incluyendo números de extensiones telefónicas (VoIP y BP250), ubicaciones de nodos, gerencias, divisiones operativas y asignaciones de personal de <strong>CORPOELEC Región Falcón</strong>— constituyen activos de información interna de carácter estrictamente confidencial y de uso exclusivo para fines laborales y operativos dentro de la corporación.</p>
+        <p><strong>1. Propiedad y Uso Exclusivo Institucional:</strong> La plataforma <strong>ATENAS</strong> y la totalidad de la información contenida en ella —incluyendo números de extensiones telefónicas (VoIP y BP250), ubicaciones de nodos, gerencias, divisiones operativas y asignaciones de personal de <strong>CORPOELEC Falcón</strong>— constituyen activos de información interna de carácter estrictamente confidencial y de uso exclusivo para fines laborales y operativos dentro de la corporación.</p>
 
         <p><strong>2. Prohibición Expresa de Divulgación:</strong> Queda terminantemente prohibido extraer, fotografiar, capturar pantalla para difusión externa, reenviar, publicar en redes sociales, compartir con terceros ajenos a la institución o utilizar con fines comerciales, personales o no autorizados los datos consultados en este directorio.</p>
 
-        <p><strong>3. Trazabilidad y Responsabilidad Individual:</strong> El acceso se realiza mediante credenciales personales e intransferibles (Cédula de Identidad e ID institucional) y autenticación biométrica vinculada al dispositivo del trabajador. Cada usuario es responsable directo del resguardo de su sesión y del uso ético de la información a la que accede.</p>
+        <p><strong>3. Trazabilidad y Responsabilidad Individual:</strong> El acceso se realiza mediante credenciales personales e intransferibles y autenticación biométrica vinculada al dispositivo del trabajador. Cada usuario es responsable directo del resguardo de su sesión y del uso ético de la información a la que accede.</p>
 
         <p><strong>4. Seguridad de la Infraestructura de Telecomunicaciones:</strong> El uso indebido de las extensiones o la filtración de la estructura interna de comunicaciones de la División de Automatización, Tecnología de la Información y Telecomunicaciones (<strong>ATIT</strong>) compromete la continuidad operativa del servicio eléctrico y podrá acarrear las sanciones administrativas y legales previstas en la normativa interna vigente.</p>
 
@@ -132,7 +131,7 @@
         </span>
         <div class="drawer-brand">
           <span class="drawer-title">ATENAS</span>
-          <span class="drawer-subtitle">CORPOELEC • Falcón</span>
+          <span class="drawer-subtitle">CORPOELEC Falcón</span>
         </div>
       </div>
       <button id="closeDrawerBtn" class="drawer-close-btn" aria-label="Cerrar menú">✕</button>
@@ -247,11 +246,11 @@
       <div class="drawer-card-group version-card">
         <div class="version-row">
           <span class="version-label">Versión de la App</span>
-          <span id="appVersionBadge" class="version-pill">v3.8.0</span>
+          <span id="appVersionBadge" class="version-pill">v3.9.0</span>
         </div>
         <div class="version-sub-row" id="buildTriggerRow" style="cursor:pointer;user-select:none;">
           <span>Compilación</span>
-          <span id="appBuildNumber">Build 2026.14</span>
+          <span id="appBuildNumber">Build 2026.15</span>
         </div>
       </div>
     </div>
@@ -455,13 +454,13 @@
         <p class="modal-hint">Agrega o actualiza un trabajador institucional en la base de datos en Firebase.</p>
 
         <label>Nombre Completo</label>
-        <input type="text" id="workerNombre" placeholder="Ej: Alejandro José Marín Lugo">
+        <input type="text" id="workerNombre" placeholder="Nombre y apellido del trabajador">
 
-        <label>Cédula de Identidad (Usuario de Acceso)</label>
-        <input type="text" id="workerCedula" inputmode="numeric" placeholder="Ej: 30714161">
+        <label>Usuario (Cédula de Identidad)</label>
+        <input type="text" id="workerCedula" inputmode="numeric" placeholder="Solo números">
 
-        <label>ID de Trabajador / Ficha (Contraseña de Acceso)</label>
-        <input type="text" id="workerIdPersonal" placeholder="Ej: 1042 o EMP-1042">
+        <label>Contraseña (ID de Trabajador)</label>
+        <input type="text" id="workerIdPersonal" placeholder="ID institucional">
 
         <button type="button" id="registeredWorkersSummary" class="worker-count-pill">
           Cargando personal registrado...
@@ -483,7 +482,7 @@
           <button type="button" id="btnNewWorkerFromList" class="worker-add-mini-btn">+ Nuevo</button>
         </div>
         <div class="worker-search-wrap">
-          <input type="text" id="workerSearchInput" placeholder="Buscar por nombre, cédula o ID...">
+          <input type="text" id="workerSearchInput" placeholder="Buscar por nombre, usuario o ID...">
         </div>
         <div id="workersListContainer" class="workers-list-container"></div>
         <div class="modal-actions">
@@ -639,6 +638,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3.8.0"></script>
+  <script src="app.js?v=3.9.0"></script>
 </body>
 </html>
