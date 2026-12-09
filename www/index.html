@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ATENAS — CORPOELEC Falcón</title>
-  <link rel="stylesheet" href="styles.css?v=3.9.0">
+  <link rel="stylesheet" href="styles.css?v=3.12.0">
   <!-- Librería SheetJS para leer y generar archivos Excel (.xlsx / .xls / .csv) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -96,7 +96,7 @@
       <p class="terms-gate-worker" id="termsWorkerGreeting">Trabajador: ---</p>
 
       <div id="termsScrollBox" class="terms-scroll-box">
-        <p><strong>1. Propiedad y Uso Exclusivo Institucional:</strong> La plataforma <strong>ATENAS</strong> y la totalidad de la información contenida en ella —incluyendo números de extensiones telefónicas (VoIP y BP250), ubicaciones de nodos, gerencias, divisiones operativas y asignaciones de personal de <strong>CORPOELEC Falcón</strong>— constituyen activos de información interna de carácter estrictamente confidencial y de uso exclusivo para fines laborales y operativos dentro de la corporación.</p>
+        <p><strong>1. Propiedad y Uso Exclusivo Institucional:</strong> La plataforma <strong>ATENAS</strong> y la totalidad de la información contenida en ella —incluyendo números de extensiones telefónicas (VoIP, BP250 y CANTV), ubicaciones de nodos, gerencias, divisiones operativas y asignaciones de personal de <strong>CORPOELEC Falcón</strong>— constituyen activos de información interna de carácter estrictamente confidencial y de uso exclusivo para fines laborales y operativos dentro de la corporación.</p>
 
         <p><strong>2. Prohibición Expresa de Divulgación:</strong> Queda terminantemente prohibido extraer, fotografiar, capturar pantalla para difusión externa, reenviar, publicar en redes sociales, compartir con terceros ajenos a la institución o utilizar con fines comerciales, personales o no autorizados los datos consultados en este directorio.</p>
 
@@ -195,6 +195,30 @@
         </div>
       </div>
 
+      <!-- Ayuda, Preguntas Frecuentes y Tutoriales (Visible para Empleados y Admin) -->
+      <div class="drawer-section-label">AYUDA Y SOPORTE</div>
+      <div class="drawer-card-group help-menu-card">
+        <button type="button" id="btnOpenFaq" class="drawer-nav-row">
+          <span class="drawer-nav-icon blue">?</span>
+          <div class="drawer-nav-text">
+            <span class="drawer-item-title">Preguntas Frecuentes</span>
+            <span class="drawer-item-desc">Dudas comunes de uso y acceso</span>
+          </div>
+          <span class="drawer-nav-chevron">›</span>
+        </button>
+
+        <div class="drawer-divider"></div>
+
+        <button type="button" id="btnOpenTutorials" class="drawer-nav-row">
+          <span class="drawer-nav-icon green">📖</span>
+          <div class="drawer-nav-text">
+            <span class="drawer-item-title">Tutoriales de Uso</span>
+            <span class="drawer-item-desc">Guías paso a paso de la app</span>
+          </div>
+          <span class="drawer-nav-chevron">›</span>
+        </button>
+      </div>
+
       <!-- Estadísticas Técnicas y Auditoría (Visible solo cuando el Administrador inicia sesión) -->
       <div id="adminStatsSection" style="display:none;">
         <div class="drawer-section-label">ESTADÍSTICAS DE CENTRAL</div>
@@ -246,12 +270,15 @@
       <div class="drawer-card-group version-card">
         <div class="version-row">
           <span class="version-label">Versión de la App</span>
-          <span id="appVersionBadge" class="version-pill">v3.9.0</span>
+          <span id="appVersionBadge" class="version-pill">v3.12.0</span>
         </div>
         <div class="version-sub-row" id="buildTriggerRow" style="cursor:pointer;user-select:none;">
           <span>Compilación</span>
-          <span id="appBuildNumber">Build 2026.15</span>
+          <span id="appBuildNumber">Build 2026.18</span>
         </div>
+        <button type="button" id="btnCheckUpdatesManual" class="check-updates-btn">
+          ↻ Buscar actualizaciones
+        </button>
       </div>
     </div>
 
@@ -303,7 +330,7 @@
         <button id="clearSearch" class="clear-btn" style="display:none;">✕</button>
       </div>
 
-      <!-- Segmented Control estilo iOS (Solo visible en modo Administrador) -->
+      <!-- Segmented Control estilo iOS (Solo visible en modo Administrador: 4 pestañas) -->
       <div class="segmented-control" id="segmentedControl" style="display:none;">
         <div class="segment-indicator" id="segmentIndicator"></div>
         <button class="tab active" data-central="VOIP" data-index="0">
@@ -312,7 +339,10 @@
         <button class="tab" data-central="BP250" data-index="1">
           BP250 <span id="count-bp250" class="tab-badge">0</span>
         </button>
-        <button class="tab" data-central="ALL" data-index="2">
+        <button class="tab" data-central="CANTV" data-index="2">
+          CANTV <span id="count-cantv" class="tab-badge">0</span>
+        </button>
+        <button class="tab" data-central="ALL" data-index="3">
           Todos <span id="count-all" class="tab-badge">0</span>
         </button>
       </div>
@@ -369,11 +399,11 @@
         </button>
         <button type="button" id="btnOpenExport" class="fab-item" style="--fab-delay: 0.09s;">
           <span class="fab-label">Exportar Excel / CSV</span>
-          <span class="fab-mini-circle green">↓</span>
+          <span class="fab-mini-circle green">↑</span>
         </button>
         <button type="button" id="btnOpenImport" class="fab-item" style="--fab-delay: 0.06s;">
           <span class="fab-label">Importar Excel / CSV</span>
-          <span class="fab-mini-circle amber">↑</span>
+          <span class="fab-mini-circle amber">↓</span>
         </button>
         <button type="button" id="btnAddWorker" class="fab-item" style="--fab-delay: 0.03s;">
           <span class="fab-label">Nuevo personal</span>
@@ -391,6 +421,39 @@
           <line x1="5" y1="12" x2="19" y2="12"></line>
         </svg>
       </button>
+    </div>
+
+    <!-- Modal Actualización de App Disponible (Auto-Update OTA / APK) -->
+    <div id="appUpdateModal" class="modal" style="display:none; z-index:2200;">
+      <div class="modal-card update-modal-card">
+        <div class="update-icon-badge">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </div>
+        <span class="staff-gate-pill" id="updateMandatoryPill">ACTUALIZACIÓN DISPONIBLE</span>
+        <h3>Nueva Versión de ATENAS</h3>
+        <div class="update-version-compare">
+          <span class="ver-old" id="updateCurrentVerText">v3.11.0</span>
+          <span class="ver-arrow">→</span>
+          <span class="ver-new" id="updateLatestVerText">v3.12.0</span>
+        </div>
+        <div id="updateReleaseNotesBox" class="update-notes-box">
+          • Mejoras de rendimiento y estabilidad.
+        </div>
+        <div id="updateProgressWrap" class="update-progress-wrap" style="display:none;">
+          <div class="update-progress-track">
+            <div id="updateProgressBar" class="update-progress-fill"></div>
+          </div>
+          <span id="updateProgressLabel" class="update-progress-label">Descargando paquete APK...</span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="btnLaterUpdate" class="btn-secondary">Más tarde</button>
+          <button type="button" id="btnStartUpdate" class="btn-primary">Actualizar Ahora</button>
+        </div>
+      </div>
     </div>
 
     <!-- Modal Login Administrador -->
@@ -414,13 +477,14 @@
         <div class="modal-handle"></div>
         <h3 id="editModalTitle">Nueva Extensión</h3>
         <input type="hidden" id="editId">
-        <label>Central Telefónica</label>
+        <label>Central / Línea Telefónica</label>
         <select id="editTipo">
           <option value="VOIP">VoIP</option>
           <option value="BP250">BP250</option>
+          <option value="CANTV">CANTV</option>
         </select>
-        <label>Número de Extensión</label>
-        <input type="text" id="editExtension" placeholder="Ej: 48401">
+        <label>Número de Extensión / Línea</label>
+        <input type="text" id="editExtension" placeholder="Ej: 48401 o 2511465">
         <label>Estado / Departamento</label>
         <div class="dept-selector-grid" id="deptModeSelector">
           <button type="button" class="dept-mode-btn" data-mode="DISPONIBLE">
@@ -556,13 +620,13 @@
       <div class="modal-card">
         <div class="modal-handle"></div>
         <h3>Exportar Base de Datos</h3>
-        <p class="modal-hint">Descarga el respaldo completo de extensiones VoIP y BP250 en el formato que prefieras.</p>
+        <p class="modal-hint">Descarga el respaldo completo de extensiones VoIP, BP250 y CANTV en el formato que prefieras.</p>
         <div class="data-option-list">
           <button id="btnDoExportXLSX" class="data-option-btn">
             <span class="data-option-badge green">XLSX</span>
             <div class="data-option-text">
               <strong>Microsoft Excel (.xlsx)</strong>
-              <span>Libro con pestañas VoIP y BP250 separadas</span>
+              <span>Libro con pestañas VoIP, BP250 y CANTV separadas</span>
             </div>
           </button>
           <button id="btnDoExportCSV" class="data-option-btn">
@@ -584,12 +648,12 @@
       <div class="modal-card">
         <div class="modal-handle"></div>
         <h3>Importar Base de Datos</h3>
-        <p class="modal-hint">Sube un archivo <b>.xlsx</b> o <b>.xls</b> con las hojas <b>VoIP</b> y <b>BP250</b>, conteniendo únicamente las columnas: <b>Extension</b>, <b>Departamento</b> y <b>Usuario</b>.</p>
+        <p class="modal-hint">Sube un archivo <b>.xlsx</b> o <b>.xls</b> con las hojas <b>VoIP</b>, <b>BP250</b> y/o <b>CANTV</b>, conteniendo las columnas: <b>Extension</b>, <b>Departamento</b> y <b>Usuario</b>.</p>
 
         <label for="fileImportInput" class="file-drop-zone" id="fileDropZone">
           <span class="file-drop-icon">📄</span>
           <span id="fileDropLabel">Toca aquí para elegir archivo Excel</span>
-          <span class="file-drop-sub">Hojas requeridas: VoIP y BP250 (.xlsx, .xls)</span>
+          <span class="file-drop-sub">Hojas compatibles: VoIP, BP250 y CANTV (.xlsx, .xls)</span>
           <input type="file" id="fileImportInput" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style="display:none;">
         </label>
 
@@ -602,6 +666,62 @@
         <div class="modal-actions">
           <button id="cancelImport" class="btn-secondary">Cancelar</button>
           <button id="confirmImport" class="btn-primary" disabled>Sincronizar con Nube</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Preguntas Frecuentes (Empleados y Administrador) -->
+    <div id="faqModal" class="modal" style="display:none;">
+      <div class="modal-card help-modal-card">
+        <div class="modal-handle"></div>
+        <div class="help-modal-header">
+          <div>
+            <h3>Preguntas Frecuentes</h3>
+            <p class="modal-hint">Respuestas rápidas sobre el funcionamiento de ATENAS.</p>
+          </div>
+          <span class="help-role-pill" id="faqRoleBadge">Personal</span>
+        </div>
+
+        <div class="help-search-wrap">
+          <input type="text" id="faqSearchInput" placeholder="Buscar duda (ej. llamar, huella, Excel, offline)...">
+        </div>
+
+        <div class="help-scope-tabs" id="faqScopeTabs" style="display:none;">
+          <button type="button" class="help-scope-btn active" data-scope="ALL">Todas</button>
+          <button type="button" class="help-scope-btn" data-scope="USER">Personal</button>
+          <button type="button" class="help-scope-btn" data-scope="ADMIN">Administrador</button>
+        </div>
+
+        <div id="faqListContainer" class="help-scroll-list"></div>
+
+        <div class="modal-actions">
+          <button type="button" id="closeFaqModal" class="btn-primary">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Tutoriales de Uso (Guías Paso a Paso) -->
+    <div id="tutorialsModal" class="modal" style="display:none;">
+      <div class="modal-card help-modal-card">
+        <div class="modal-handle"></div>
+        <div class="help-modal-header">
+          <div>
+            <h3>Tutoriales de Uso</h3>
+            <p class="modal-hint">Aprende a sacar el máximo provecho paso a paso.</p>
+          </div>
+          <span class="help-role-pill green" id="tutorialRoleBadge">Guía Práctica</span>
+        </div>
+
+        <div class="help-scope-tabs" id="tutorialScopeTabs" style="display:none;">
+          <button type="button" class="help-scope-btn active" data-scope="ALL">Todos</button>
+          <button type="button" class="help-scope-btn" data-scope="USER">Personal</button>
+          <button type="button" class="help-scope-btn" data-scope="ADMIN">Administrador</button>
+        </div>
+
+        <div id="tutorialsListContainer" class="help-scroll-list"></div>
+
+        <div class="modal-actions">
+          <button type="button" id="closeTutorialsModal" class="btn-primary">Entendido</button>
         </div>
       </div>
     </div>
@@ -638,6 +758,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3.9.0"></script>
+  <script src="app.js?v=3.12.0"></script>
 </body>
 </html>

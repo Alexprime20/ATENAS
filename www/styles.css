@@ -18,36 +18,36 @@
 
   /* Variables de escala tipográfica */
   --fs-search: 14px;
-  --fs-tab: 12.5px;
+  --fs-tab: 12px;
   --fs-chip: 12px;
   --fs-ext-num: 12px;
   --fs-ext-dept: 15px;
   --fs-ext-user: 12.5px;
-  --fs-pill: 10.5px;
+  --fs-pill: 10px;
   --fs-pinned-ext: 13px;
   --fs-pinned-dept: 11px;
 }
 
 [data-font-size="large"] {
   --fs-search: 16px;
-  --fs-tab: 14px;
+  --fs-tab: 13.5px;
   --fs-chip: 13.5px;
   --fs-ext-num: 14px;
   --fs-ext-dept: 17.5px;
   --fs-ext-user: 14.5px;
-  --fs-pill: 12px;
+  --fs-pill: 11.5px;
   --fs-pinned-ext: 15px;
   --fs-pinned-dept: 13px;
 }
 
 [data-font-size="xlarge"] {
   --fs-search: 17.5px;
-  --fs-tab: 15px;
+  --fs-tab: 14.5px;
   --fs-chip: 14.5px;
   --fs-ext-num: 15.5px;
   --fs-ext-dept: 19.5px;
   --fs-ext-user: 16px;
-  --fs-pill: 13px;
+  --fs-pill: 12.5px;
   --fs-pinned-ext: 16.5px;
   --fs-pinned-dept: 14px;
 }
@@ -843,7 +843,7 @@ body {
 }
 
 /* =========================================================
-   SEGMENTED CONTROL ESTILO APPLE (SOLO ADMINISTRADOR)
+   SEGMENTED CONTROL ESTILO APPLE (SOLO ADMINISTRADOR — 4 TABS)
    ========================================================= */
 .segmented-control {
   position: relative;
@@ -860,7 +860,7 @@ body {
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc((100% - 6px) / 3);
+  width: calc((100% - 6px) / 4);
   background: var(--bg-surface);
   border-radius: 8.5px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -874,7 +874,7 @@ body {
   z-index: 2;
   background: transparent;
   border: none;
-  padding: 7px 4px;
+  padding: 7px 2px;
   font-size: var(--fs-tab);
   font-weight: 600;
   color: var(--text-secondary);
@@ -882,8 +882,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3.5px;
   transition: color 0.25s ease;
+  min-width: 0;
 }
 
 .tab.active {
@@ -894,7 +895,7 @@ body {
 .tab-badge {
   font-size: var(--fs-pill);
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 999px;
   background: rgba(142, 142, 147, 0.18);
   color: var(--text-secondary);
@@ -1487,7 +1488,7 @@ mark.hl {
 }
 
 /* =========================================================
-   BARRA LATERAL ESTILO iOS SETTINGS & AUDITORÍA
+   BARRA LATERAL ESTILO iOS SETTINGS & AYUDA
    ========================================================= */
 .drawer-overlay {
   position: fixed;
@@ -1613,6 +1614,64 @@ mark.hl {
   box-shadow: var(--card-shadow);
 }
 
+/* Filas navegables estilo iOS Settings (Preguntas Frecuentes y Tutoriales) */
+.help-menu-card {
+  padding: 6px 14px;
+}
+
+.help-menu-card .drawer-divider {
+  margin: 4px 0;
+}
+
+.drawer-nav-row {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 8px 2px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.drawer-nav-row:active {
+  opacity: 0.7;
+  transform: scale(0.98);
+}
+
+.drawer-nav-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.drawer-nav-icon.blue { background: var(--accent-blue); }
+.drawer-nav-icon.green { background: var(--accent-green); }
+
+.drawer-nav-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-nav-chevron {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 .drawer-item {
   display: flex;
   justify-content: space-between;
@@ -1638,13 +1697,13 @@ mark.hl {
 }
 
 .drawer-item-title {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .drawer-item-desc {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-secondary);
 }
 
@@ -1969,6 +2028,220 @@ input:checked + .slider:before {
   font-size: 11px;
   color: var(--text-secondary);
   opacity: 0.4;
+}
+
+/* =========================================================
+   MODALES DE PREGUNTAS FRECUENTES (FAQ) Y TUTORIALES DE USO
+   ========================================================= */
+.help-modal-card {
+  max-height: 86vh;
+  padding: 20px 18px 18px;
+  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.help-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.help-role-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--accent-blue);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.help-role-pill.admin {
+  background: rgba(175, 82, 222, 0.16);
+  color: var(--accent-purple);
+}
+
+.help-role-pill.green {
+  background: rgba(52, 199, 89, 0.16);
+  color: var(--accent-green);
+}
+
+.help-search-wrap {
+  flex-shrink: 0;
+}
+
+.help-search-wrap input {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 13px;
+}
+
+.help-scroll-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 54vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 2px 6px 2px;
+}
+
+/* Acordeón FAQ sin aplastamiento */
+.faq-item {
+  flex-shrink: 0;
+  height: auto;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  overflow: visible;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.faq-item.open {
+  border-color: var(--accent-blue);
+  background: var(--bg-surface);
+}
+
+.faq-question-btn {
+  width: 100%;
+  min-height: 48px;
+  background: transparent;
+  border: none;
+  padding: 14px 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.faq-chevron {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--accent-blue);
+  transition: transform 0.25s var(--spring-ease);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.faq-item.open .faq-chevron {
+  transform: rotate(90deg);
+}
+
+.faq-answer-body {
+  display: none;
+  padding: 12px 15px 15px;
+  font-size: 12.8px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-hairline);
+  word-wrap: break-word;
+}
+
+.faq-item.open .faq-answer-body {
+  display: block;
+}
+
+.faq-answer-body strong {
+  color: var(--text-primary);
+}
+
+/* Tarjetas de Tutoriales Paso a Paso */
+.tutorial-card {
+  flex-shrink: 0;
+  height: auto;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.tutorial-card-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.tutorial-icon-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--accent-blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.tutorial-card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tutorial-card-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.tutorial-card-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tutorial-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tutorial-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.tutorial-step-num {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--accent-blue);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.tutorial-step-row strong {
+  color: var(--text-primary);
 }
 
 /* =========================================================

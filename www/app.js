@@ -1,6 +1,6 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.9.0";
-const APP_BUILD = "Build 2026.15";
+const APP_VERSION = "v3.12.0";
+const APP_BUILD = "Build 2026.18";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
@@ -15,6 +15,7 @@ const PROJECT_ID = "directorio-corpoelec";
 const API_KEY = "AIzaSyBDiAT1rFxGcVs6rVxAdF9DFNCViKUo71U";
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/extensiones`;
 const FIRESTORE_PERSONAL_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/personal`;
+const FIRESTORE_CONFIG_APP = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/config/app`;
 
 let directoryData = [];
 let workersData = [];
@@ -23,6 +24,7 @@ let currentCentral = "ALL";
 let currentStatus = "ALL";
 let currentDeptFilter = "";
 let searchQuery = "";
+let faqSearchQuery = "";
 let adminToken = null;
 let adminEmailLogged = "";
 let activeStaffUser = null;
@@ -35,6 +37,7 @@ let backgroundStartedAt = null;
 let pendingImportRows = [];
 let pendingDeleteId = null;
 let currentDeptMode = "CUSTOM";
+let remoteUpdateInfo = null;
 
 // Inyectar versión y compilación en la barra lateral
 const versionBadgeEl = document.getElementById("appVersionBadge");
@@ -80,7 +83,7 @@ function buildExternalDialNumber(tipo, rawExtension) {
   }
 
   if (cleanTipo === "VOIP") {
-    // Regla VoIP: 484xx -> 026825084xx (últimos 4 dígitos si empieza en 484)
+    // Regla VoIP: 484xx -> 026825084xx
     if (digits.length === 5 && digits.startsWith("4")) {
       return `0268250${digits.slice(1)}`;
     }
@@ -99,6 +102,17 @@ function buildExternalDialNumber(tipo, rawExtension) {
       return `0268400${digits.slice(1)}`;
     }
     return `0268400${digits.slice(-4)}`;
+  }
+
+  if (cleanTipo === "CANTV") {
+    // Regla CANTV: 25x xxxx -> 026825xxxxx (7 dígitos empezando en 25)
+    if (digits.length === 7 && digits.startsWith("25")) {
+      return `0268${digits}`;
+    }
+    if (digits.length === 4) {
+      return `0268251${digits}`;
+    }
+    return `0268${digits.slice(-7)}`;
   }
 
   return digits;
@@ -277,6 +291,190 @@ function makeUniqueKey(tipo, extension) {
 }
 
 // =========================================================
+// AUTO-ACTUALIZACIÓN (FIRESTORE config/app + GITHUB RELEASES)
+// =========================================================
+const appUpdateModal = document.getElementById("appUpdateModal");
+const updateMandatoryPill = document.getElementById("updateMandatoryPill");
+const updateCurrentVerText = document.getElementById("updateCurrentVerText");
+const updateLatestVerText = document.getElementById("updateLatestVerText");
+const updateReleaseNotesBox = document.getElementById("updateReleaseNotesBox");
+const updateProgressWrap = document.getElementById("updateProgressWrap");
+const updateProgressLabel = document.getElementById("updateProgressLabel");
+const btnLaterUpdate = document.getElementById("btnLaterUpdate");
+const btnStartUpdate = document.getElementById("btnStartUpdate");
+const btnCheckUpdatesManual = document.getElementById("btnCheckUpdatesManual");
+
+function compareSemver(currentVer, latestVer) {
+  const parse = v => String(v || "0.0.0")
+    .replace(/^v/i, "")
+    .split(".")
+    .map(n => parseInt(n, 10) || 0);
+
+  const a = parse(currentVer);
+  const b = parse(latestVer);
+  const len = Math.max(a.length, b.length);
+
+  for (let i = 0; i < len; i++) {
+    const numA = a[i] || 0;
+    const numB = b[i] || 0;
+    if (numB > numA) return 1;  // Hay versión más nueva
+    if (numB < numA) return -1; // Local es mayor
+  }
+  return 0; // Son iguales
+}
+
+function openUpdatePromptModal(info) {
+  remoteUpdateInfo = info;
+  if (updateCurrentVerText) updateCurrentVerText.textContent = APP_VERSION;
+  if (updateLatestVerText) updateLatestVerText.textContent = info.latestVersion;
+  if (updateReleaseNotesBox) {
+    updateReleaseNotesBox.textContent = info.releaseNotes || "• Mejoras de rendimiento y seguridad institucional.";
+  }
+  if (updateProgressWrap) updateProgressWrap.style.display = "none";
+  if (btnStartUpdate) {
+    btnStartUpdate.disabled = false;
+    btnStartUpdate.textContent = "Actualizar Ahora";
+  }
+
+  if (info.mandatory) {
+    if (updateMandatoryPill) updateMandatoryPill.textContent = "ACTUALIZACIÓN OBLIGATORIA";
+    if (btnLaterUpdate) btnLaterUpdate.style.display = "none";
+  } else {
+    if (updateMandatoryPill) updateMandatoryPill.textContent = "ACTUALIZACIÓN DISPONIBLE";
+    if (btnLaterUpdate) btnLaterUpdate.style.display = "block";
+  }
+
+  if (appUpdateModal) appUpdateModal.style.display = "flex";
+}
+
+async function checkForAppUpdates(manualTrigger = false) {
+  if (!navigator.onLine) {
+    if (manualTrigger) showToast("Sin conexión a internet para buscar actualizaciones");
+    return;
+  }
+
+  if (manualTrigger && btnCheckUpdatesManual) {
+    btnCheckUpdatesManual.disabled = true;
+    btnCheckUpdatesManual.textContent = "Buscando actualizaciones...";
+  }
+
+  try {
+    const res = await fetchWithTimeout(`${FIRESTORE_CONFIG_APP}?t=${Date.now()}`, {}, 4500);
+    if (!res.ok) {
+      if (manualTrigger) showToast("Ya tienes la última versión (" + APP_VERSION + ")");
+      return;
+    }
+
+    const data = await res.json();
+    const f = data.fields || {};
+    const latestVersion = (f.latestVersion?.stringValue || "").trim();
+    const apkUrl = (f.apkUrl?.stringValue || "").trim();
+    const releaseNotes = (f.releaseNotes?.stringValue || "").replace(/\\n/g, "\n").trim();
+    const mandatory = Boolean(f.mandatory?.booleanValue);
+
+    if (latestVersion && apkUrl && compareSemver(APP_VERSION, latestVersion) > 0) {
+      if (manualTrigger) closeDrawer();
+      openUpdatePromptModal({ latestVersion, apkUrl, releaseNotes, mandatory });
+    } else if (manualTrigger) {
+      showToast(`ATENAS ${APP_VERSION} está al día`);
+    }
+  } catch (err) {
+    if (manualTrigger) showToast("No se pudo verificar actualizaciones");
+  } finally {
+    if (manualTrigger && btnCheckUpdatesManual) {
+      btnCheckUpdatesManual.disabled = false;
+      btnCheckUpdatesManual.textContent = "↻ Buscar actualizaciones";
+    }
+  }
+}
+
+if (btnCheckUpdatesManual) {
+  btnCheckUpdatesManual.addEventListener("click", () => {
+    checkForAppUpdates(true);
+  });
+}
+
+if (btnLaterUpdate) {
+  btnLaterUpdate.addEventListener("click", () => {
+    if (remoteUpdateInfo?.mandatory) return;
+    if (appUpdateModal) appUpdateModal.style.display = "none";
+  });
+}
+
+if (btnStartUpdate) {
+  btnStartUpdate.addEventListener("click", async () => {
+    if (!remoteUpdateInfo || !remoteUpdateInfo.apkUrl) return;
+
+    const apkUrl = remoteUpdateInfo.apkUrl;
+    const targetVer = remoteUpdateInfo.latestVersion || "nueva";
+    const fileName = `ATENAS-${targetVer}.apk`;
+
+    btnStartUpdate.disabled = true;
+    btnStartUpdate.textContent = "Descargando...";
+    if (btnLaterUpdate) btnLaterUpdate.disabled = true;
+    if (updateProgressWrap) updateProgressWrap.style.display = "flex";
+    if (updateProgressLabel) updateProgressLabel.textContent = `Descargando ${fileName}...`;
+
+    const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+    const Filesystem = window.Capacitor?.Plugins?.Filesystem;
+
+    if (isNative && Filesystem && typeof Filesystem.downloadFile === "function") {
+      try {
+        const notifId = Math.floor(Date.now() % 100000);
+        await sendNativeSystemNotification(
+          `ATENAS ${targetVer} • Descargando`,
+          "Descargando paquete de actualización...",
+          notifId
+        );
+
+        const dlResult = await Filesystem.downloadFile({
+          url: apkUrl,
+          path: fileName,
+          directory: "CACHE"
+        });
+
+        if (updateProgressLabel) {
+          updateProgressLabel.textContent = "Abriendo instalador de Android...";
+        }
+
+        await sendNativeSystemNotification(
+          `ATENAS ${targetVer} • Lista para instalar`,
+          "Toca para completar la instalación en tu teléfono.",
+          notifId + 1
+        );
+
+        // Intentar abrir el instalador nativo si existe plugin o abrir URI/descarga directa
+        const fileUri = dlResult?.path || "";
+        if (fileUri && window.Capacitor?.Plugins?.FileOpener?.open) {
+          await window.Capacitor.Plugins.FileOpener.open({
+            filePath: fileUri,
+            contentType: "application/vnd.android.package-archive"
+          });
+        } else {
+          // Respaldo universal Android: abre descarga directa del APK en el gestor del sistema
+          window.open(apkUrl, "_system");
+        }
+      } catch (err) {
+        // Si la descarga interna falla por red o permisos, abre enlace directo en navegador del sistema
+        window.open(apkUrl, "_system");
+      } finally {
+        btnStartUpdate.disabled = false;
+        btnStartUpdate.textContent = "Reintentar Descarga";
+        if (btnLaterUpdate) btnLaterUpdate.disabled = false;
+        if (updateProgressWrap) updateProgressWrap.style.display = "none";
+      }
+    } else {
+      // Navegador web o entorno sin downloadFile nativo
+      window.open(apkUrl, "_blank");
+      btnStartUpdate.disabled = false;
+      btnStartUpdate.textContent = "Actualizar Ahora";
+      if (btnLaterUpdate) btnLaterUpdate.disabled = false;
+      if (updateProgressWrap) updateProgressWrap.style.display = "none";
+    }
+  });
+}
+
+// =========================================================
 // RESALTADO DE TEXTO (SPOTLIGHT HIGHLIGHT SIN SENSIBILIDAD A TILDES)
 // =========================================================
 function escapeHtml(str) {
@@ -331,8 +529,9 @@ async function lockSessionForInactivity() {
   closeDrawer();
   closeFabMenu();
 
-  // Cerrar cualquier modal abierto
+  // Cerrar cualquier modal abierto (excepto actualización obligatoria)
   document.querySelectorAll(".modal").forEach(m => {
+    if (m.id === "appUpdateModal" && remoteUpdateInfo?.mandatory) return;
     m.style.display = "none";
   });
   if (termsConsentGate) termsConsentGate.style.display = "none";
@@ -919,6 +1118,7 @@ async function initStaffAuthGate() {
   loadWorkersFromOfflineCache();
   await refreshBiometricGateUI();
   fetchWorkersDirectory();
+  checkForAppUpdates(false);
 
   const savedBio = getSavedBiometricProfile();
   if (savedBio) {
@@ -1092,9 +1292,15 @@ function updateCounts() {
     ? directoryData
     : directoryData.filter(d => getStatus(d) !== "SIN_CONECTOR");
 
-  document.getElementById("count-voip").textContent = visibleData.filter(d => d.tipo === "VOIP").length;
-  document.getElementById("count-bp250").textContent = visibleData.filter(d => d.tipo === "BP250").length;
-  document.getElementById("count-all").textContent = visibleData.length;
+  const countVoipEl = document.getElementById("count-voip");
+  const countBp250El = document.getElementById("count-bp250");
+  const countCantvEl = document.getElementById("count-cantv");
+  const countAllEl = document.getElementById("count-all");
+
+  if (countVoipEl) countVoipEl.textContent = visibleData.filter(d => d.tipo === "VOIP").length;
+  if (countBp250El) countBp250El.textContent = visibleData.filter(d => d.tipo === "BP250").length;
+  if (countCantvEl) countCantvEl.textContent = visibleData.filter(d => d.tipo === "CANTV").length;
+  if (countAllEl) countAllEl.textContent = visibleData.length;
   updateAdminStats();
 }
 
@@ -1208,7 +1414,7 @@ async function cargarDesdeFirebase(manualTrigger = false) {
         extension: f.extension?.stringValue || "",
         departamento: f.departamento?.stringValue || "SIN DEPARTAMENTO",
         usuario: f.usuario?.stringValue || "Sin asignar",
-        tipo: f.tipo?.stringValue || "VOIP"
+        tipo: (f.tipo?.stringValue || "VOIP").toUpperCase()
       };
     });
 
@@ -1268,6 +1474,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   showToast("Red detectada • Reconectando...");
   fetchWorkersDirectory();
+  checkForAppUpdates(false);
   if (activeStaffUser) {
     cargarDesdeFirebase();
   }
@@ -1519,6 +1726,280 @@ if (darkModeToggle) {
   });
 }
 
+// =========================================================
+// PREGUNTAS FRECUENTES (FAQ) Y TUTORIALES POR ROL (PERSONAL vs ADMIN)
+// =========================================================
+const USER_FAQ_ITEMS = [
+  {
+    q: "¿Cómo llamo directamente desde mi celular a una extensión del directorio?",
+    a: "Desliza la tarjeta de la extensión hacia la <strong>derecha</strong> (gesto <em>📞 Llamar</em>). La app transforma automáticamente la extensión interna a su formato externo correspondiente, copia el número al portapapeles y abre la aplicación de llamadas de tu teléfono lista para marcar."
+  },
+  {
+    q: "¿Cómo copio solo el número corto de la extensión interna?",
+    a: "Toca una sola vez sobre la tarjeta (o sobre una extensión fijada en <strong>Destacadas</strong>). El número corto se copiará al instante y aparecerá un aviso de confirmación en la parte superior."
+  },
+  {
+    q: "¿Por qué la aplicación se cierra sola después de unos minutos?",
+    a: "Por políticas de seguridad institucional y protección de confidencialidad, <strong>ATENAS bloquea automáticamente la sesión tras 3 minutos</strong> de inactividad o al dejarla en segundo plano. Al volver, podrás entrar en segundos usando tu <strong>Huella / Rostro</strong>."
+  },
+  {
+    q: "¿Puedo consultar el directorio si no tengo datos móviles o internet?",
+    a: "Sí. Cada vez que abres la aplicación con conexión, el listado se guarda automáticamente en la memoria segura de tu teléfono. Si entras a una zona sin cobertura, verás el indicador <strong>Modo Offline</strong> y podrás seguir buscando y llamando sin problemas."
+  },
+  {
+    q: "¿Cómo activo o desactivo el desbloqueo con Huella o Rostro?",
+    a: "Abre el menú lateral (<strong>☰</strong>) y en la tarjeta <strong>Sesión Activa</strong> activa o desactiva el interruptor <strong>Huella / Rostro</strong>. Por tu privacidad, en la pantalla de bloqueo tu nombre aparece parcialmente censurado y tu cédula nunca queda expuesta."
+  },
+  {
+    q: "¿Cómo agrando el tamaño de las letras para leer mejor?",
+    a: "Abre el menú lateral (<strong>☰</strong>), ubica la sección <strong>Apariencia → Tamaño de Texto</strong> y elige entre <strong>A</strong> (Normal), <strong>A+</strong> (Grande) o <strong>A++</strong> (Extra Grande). El cambio se guarda automáticamente."
+  },
+  {
+    q: "¿Cómo actualizo ATENAS cuando sale una nueva versión?",
+    a: "La app te avisará automáticamente al abrirla si existe una versión nueva. También puedes ir al menú lateral (<strong>☰</strong>) y tocar <strong>↻ Buscar actualizaciones</strong> para descargar e instalar el paquete más reciente."
+  }
+];
+
+const ADMIN_FAQ_ITEMS = [
+  {
+    q: "¿Cómo debe estructurarse el archivo Excel (.xlsx) para importarlo?",
+    a: "El libro de Excel debe contener las pestañas nombradas exactamente como <strong>VoIP</strong>, <strong>BP250</strong> y/o <strong>CANTV</strong>. Dentro de cada hoja deben existir exactamente tres columnas con encabezado: <strong>Extension</strong>, <strong>Departamento</strong> y <strong>Usuario</strong>. Puedes descargar una plantilla lista desde el modal de <em>Importar Excel</em>."
+  },
+  {
+    q: "¿Qué ocurre si importo un Excel con extensiones que ya existen en Firebase?",
+    a: "El sistema compara cada registro por la combinación <strong>Central + Número de Extensión</strong>. Si ya existe en la nube, actualiza su departamento y usuario automáticamente sin duplicarlo; si es nueva, la crea desde cero."
+  },
+  {
+    q: "¿Dónde se guardan los archivos exportados en Excel o CSV?",
+    a: "Al tocar <strong>Exportar Excel / CSV</strong>, la aplicación genera el archivo en el teléfono, envía una <strong>notificación nativa del sistema Android</strong> y lo guarda directamente en la carpeta <strong>Descargas</strong> (o <em>Documentos/ATENAS</em> según la versión de Android)."
+  },
+  {
+    q: "¿Cómo registro o edito a un trabajador autorizado para entrar a la app?",
+    a: "Toca el botón flotante <strong>(+)</strong> y elige <strong>Nuevo personal</strong> (o entra en <em>Menú Lateral → Personal Registrado</em>). Ingresa su nombre completo, cédula (usuario) e ID de trabajador (contraseña). También podrás ver la etiqueta <strong>✓ Términos</strong> cuando haya aceptado el acuerdo de confidencialidad."
+  },
+  {
+    q: "¿Para qué sirve el filtro 'Sin Conector' en el modo Administrador?",
+    a: "Las extensiones marcadas como <strong>Sin Conector</strong> permanecen ocultas para los empleados estándar para evitar llamadas fallidas, pero son visibles en el panel del Administrador para control técnico, mantenimiento de pares y estadísticas de ocupación."
+  },
+  {
+    q: "¿Cómo edito o elimino rápidamente una extensión desde el listado?",
+    a: "En modo Administrador, desliza cualquier tarjeta hacia la <strong>izquierda</strong> para desplegar los botones rápidos de <strong>Editar</strong> y <strong>Borrar</strong>. Cada movimiento queda asentado automáticamente en el <strong>Historial de Auditoría</strong>."
+  },
+  {
+    q: "¿Cómo funciona el vaciado completo de la base de datos?",
+    a: "En el menú lateral (<strong>☰</strong>), la opción <strong>Vaciar Base de Datos</strong> exige re-autenticación obligatoria con tu contraseña de Administrador de Firebase antes de eliminar los registros en lote."
+  }
+];
+
+const USER_TUTORIAL_ITEMS = [
+  {
+    icon: "📞",
+    title: "Llamar desde tu celular en un solo gesto",
+    subtitle: "Conversión automática a número externo",
+    steps: [
+      "Busca el departamento, persona o número corto en la barra superior.",
+      "Coloca el dedo sobre la tarjeta y <strong>deslízala hacia la derecha</strong> hasta ver el indicador verde <strong>📞 Llamar</strong>.",
+      "Suelta el dedo: ATENAS convertirá la extensión al formato externo completo, la copiará y abrirá el teclado de llamadas de tu teléfono."
+    ]
+  },
+  {
+    icon: "★",
+    title: "Fijar tus extensiones más frecuentes",
+    subtitle: "Acceso rápido en la barra superior Destacadas",
+    steps: [
+      "Ubica la tarjeta de la extensión que llamas todos los días.",
+      "Toca el ícono de la estrella <strong>☆</strong> en el borde derecho de la tarjeta hasta que se ilumine en dorado (<strong>★</strong>).",
+      "La extensión aparecerá fijada arriba en la sección <strong>★ DESTACADAS</strong> (hasta 8 favoritos) para copiarla con un solo toque."
+    ]
+  },
+  {
+    icon: "🔍",
+    title: "Filtrar por gerencia o disponibilidad",
+    subtitle: "Búsqueda Spotlight sin importar tildes o mayúsculas",
+    steps: [
+      "Usa las píldoras superiores (<strong>Todos</strong>, <strong>Asignadas</strong>, <strong>Disponibles</strong>) para filtrar por estado.",
+      "Toca cualquiera de las etiquetas azules de gerencia (ej. <strong>ATIT</strong>, <strong>DISTRIBUCION</strong>) para ver solo esa área.",
+      "También puedes escribir directamente el nombre del trabajador, gerencia o extensión en el buscador."
+    ]
+  },
+  {
+    icon: "🔐",
+    title: "Acceso biométrico y seguridad automática",
+    subtitle: "Protección de sesión y privacidad",
+    steps: [
+      "Al iniciar sesión con tu usuario y contraseña, deja marcada la casilla <strong>Habilitar acceso rápido con Huella / Rostro</strong>.",
+      "En tus próximos ingresos, toca <strong>Entrar con Huella / Rostro</strong> para desbloquear al instante.",
+      "Si dejas la app inactiva o en segundo plano durante <strong>3 minutos</strong>, la sesión se bloqueará automáticamente por seguridad."
+    ]
+  }
+];
+
+const ADMIN_TUTORIAL_ITEMS = [
+  {
+    icon: "📊",
+    title: "Carga masiva desde Excel (.xlsx)",
+    subtitle: "Sincronización por hojas VoIP, BP250 y CANTV",
+    steps: [
+      "Prepara tu libro de Excel con las pestañas llamadas <strong>VoIP</strong>, <strong>BP250</strong> y/o <strong>CANTV</strong>.",
+      "Verifica que cada pestaña tenga las columnas exactas: <strong>Extension</strong>, <strong>Departamento</strong> y <strong>Usuario</strong>.",
+      "Abre el menú flotante <strong>(+) → Importar Excel / CSV</strong>, selecciona el archivo, revisa el resumen de nuevas/reemplazadas y pulsa <strong>Sincronizar con Nube</strong>."
+    ]
+  },
+  {
+    icon: "👥",
+    title: "Registrar y auditar personal autorizado",
+    subtitle: "Control de acceso a la aplicación",
+    steps: [
+      "En el menú flotante <strong>(+)</strong>, selecciona <strong>Nuevo personal</strong> e ingresa Nombre Completo, Cédula y ID de Trabajador.",
+      "Para consultar, editar o dar de baja a un trabajador, abre el menú lateral (<strong>☰</strong>) y entra en <strong>Personal Registrado</strong>.",
+      "Desde esa lista puedes tocar la cédula o el ID para copiarlos y verificar si el trabajador ya aceptó los términos (<strong>✓ Términos</strong>)."
+    ]
+  },
+  {
+    icon: "✏️",
+    title: "Crear, editar o eliminar extensiones",
+    subtitle: "Gestión individual en tiempo real",
+    steps: [
+      "Usa las pestañas superiores (<strong>VoIP</strong>, <strong>BP250</strong>, <strong>CANTV</strong>, <strong>Todos</strong>) para auditar cada central y sus estadísticas en el menú lateral.",
+      "Toca <strong>(+) → Nueva extensión</strong> para agregar un punto nuevo, usando los botones rápidos <em>Disponible</em>, <em>Sin Conector</em> o <em>Personalizado</em>.",
+      "Para modificar o borrar un registro existente, <strong>desliza su tarjeta hacia la izquierda</strong>."
+    ]
+  },
+  {
+    icon: "🛡️",
+    title: "Respaldos, Auditoría y Vaciado Seguro",
+    subtitle: "Trazabilidad administrativa completa",
+    steps: [
+      "Usa <strong>(+) → Exportar Excel / CSV</strong> para guardar un respaldo completo en la carpeta <strong>Descargas</strong> de tu teléfono con notificación del sistema.",
+      "Consulta el <strong>Historial de Auditoría</strong> en el menú lateral (<strong>☰</strong>) para revisar quién creó, modificó o eliminó registros.",
+      "Si necesitas reiniciar la base de datos por completo, utiliza <strong>Vaciar Base de Datos</strong> confirmando con tu contraseña de administrador."
+    ]
+  }
+];
+
+const faqModal = document.getElementById("faqModal");
+const faqRoleBadge = document.getElementById("faqRoleBadge");
+const faqSearchInput = document.getElementById("faqSearchInput");
+const faqListContainer = document.getElementById("faqListContainer");
+
+const tutorialsModal = document.getElementById("tutorialsModal");
+const tutorialRoleBadge = document.getElementById("tutorialRoleBadge");
+const tutorialsListContainer = document.getElementById("tutorialsListContainer");
+
+window.toggleFaqAccordion = function(btn) {
+  const currentItem = btn.parentElement;
+  const wasOpen = currentItem.classList.contains("open");
+  document.querySelectorAll("#faqListContainer .faq-item").forEach(el => {
+    el.classList.remove("open");
+  });
+  if (!wasOpen) {
+    currentItem.classList.add("open");
+  }
+};
+
+function renderFaqModalList() {
+  if (!faqListContainer) return;
+  const isAdmin = Boolean(adminToken);
+  const sourceList = isAdmin ? ADMIN_FAQ_ITEMS : USER_FAQ_ITEMS;
+
+  if (faqRoleBadge) {
+    faqRoleBadge.textContent = isAdmin ? "Modo Administrador" : "Modo Personal";
+    faqRoleBadge.classList.toggle("admin", isAdmin);
+  }
+
+  const q = normalizeSearchText(faqSearchQuery).trim();
+  const filtered = sourceList.filter(item =>
+    !q ||
+    normalizeSearchText(item.q).includes(q) ||
+    normalizeSearchText(item.a).includes(q)
+  );
+
+  if (filtered.length === 0) {
+    faqListContainer.innerHTML = `<p style="text-align:center;color:var(--text-secondary);padding:24px 10px;font-size:12.5px;">No se encontraron preguntas con esa palabra clave.</p>`;
+    return;
+  }
+
+  faqListContainer.innerHTML = filtered.map((item, index) => `
+    <div class="faq-item ${index === 0 ? "open" : ""}">
+      <button type="button" class="faq-question-btn" onclick="toggleFaqAccordion(this)">
+        <span>${escapeHtml(item.q)}</span>
+        <span class="faq-chevron">›</span>
+      </button>
+      <div class="faq-answer-body">${item.a}</div>
+    </div>
+  `).join("");
+}
+
+function renderTutorialsModalList() {
+  if (!tutorialsListContainer) return;
+  const isAdmin = Boolean(adminToken);
+  const sourceList = isAdmin ? ADMIN_TUTORIAL_ITEMS : USER_TUTORIAL_ITEMS;
+
+  if (tutorialRoleBadge) {
+    tutorialRoleBadge.textContent = isAdmin ? "Guía Administrador" : "Guía Personal";
+    tutorialRoleBadge.classList.toggle("admin", isAdmin);
+    tutorialRoleBadge.classList.toggle("green", !isAdmin);
+  }
+
+  tutorialsListContainer.innerHTML = sourceList.map(tut => `
+    <div class="tutorial-card">
+      <div class="tutorial-card-top">
+        <div class="tutorial-icon-badge">${tut.icon}</div>
+        <div class="tutorial-card-title-wrap">
+          <span class="tutorial-card-title">${escapeHtml(tut.title)}</span>
+          <span class="tutorial-card-sub">${escapeHtml(tut.subtitle)}</span>
+        </div>
+      </div>
+      <div class="tutorial-steps-list">
+        ${tut.steps.map((step, idx) => `
+          <div class="tutorial-step-row">
+            <span class="tutorial-step-num">${idx + 1}</span>
+            <span>${step}</span>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `).join("");
+}
+
+const btnOpenFaq = document.getElementById("btnOpenFaq");
+const closeFaqModal = document.getElementById("closeFaqModal");
+if (btnOpenFaq) {
+  btnOpenFaq.addEventListener("click", () => {
+    closeDrawer();
+    faqSearchQuery = "";
+    if (faqSearchInput) faqSearchInput.value = "";
+    renderFaqModalList();
+    if (faqModal) faqModal.style.display = "flex";
+  });
+}
+if (faqSearchInput) {
+  faqSearchInput.addEventListener("input", (e) => {
+    faqSearchQuery = e.target.value;
+    renderFaqModalList();
+  });
+}
+if (closeFaqModal) {
+  closeFaqModal.addEventListener("click", () => {
+    if (faqModal) faqModal.style.display = "none";
+  });
+}
+
+const btnOpenTutorials = document.getElementById("btnOpenTutorials");
+const closeTutorialsModal = document.getElementById("closeTutorialsModal");
+if (btnOpenTutorials) {
+  btnOpenTutorials.addEventListener("click", () => {
+    closeDrawer();
+    renderTutorialsModalList();
+    if (tutorialsModal) tutorialsModal.style.display = "flex";
+  });
+}
+if (closeTutorialsModal) {
+  closeTutorialsModal.addEventListener("click", () => {
+    if (tutorialsModal) tutorialsModal.style.display = "none";
+  });
+}
+
 // Modales Legales
 const legalModal = document.getElementById("legalModal");
 const legalModalTitle = document.getElementById("legalModalTitle");
@@ -1529,7 +2010,7 @@ document.getElementById("openPrivacyBtn").addEventListener("click", () => {
   legalModalTitle.textContent = "Política de Privacidad";
   legalModalBody.innerHTML = `
     <p><strong>1. Alcance Institucional:</strong> ATENAS es una herramienta de consulta interna desarrollada para optimizar la comunicación operativa de CORPOELEC Falcón.</p>
-    <p><strong>2. Tratamiento de Datos:</strong> La información mostrada corresponde exclusivamente a extensiones telefónicas institucionales (VoIP y BP250), departamentos y asignaciones de cargo autorizadas por el área de Telecomunicaciones (ATIT).</p>
+    <p><strong>2. Tratamiento de Datos:</strong> La información mostrada corresponde exclusivamente a extensiones telefónicas institucionales (VoIP, BP250 y CANTV), departamentos y asignaciones de cargo autorizadas por el área de Telecomunicaciones (ATIT).</p>
     <p><strong>3. Seguridad y Almacenamiento:</strong> Los registros se sincronizan mediante conexión cifrada con Cloud Firestore y respaldo local en el dispositivo para consulta sin conexión.</p>
   `;
   legalModal.style.display = "flex";
@@ -2340,7 +2821,7 @@ document.getElementById("btnRefreshCloud").addEventListener("click", async () =>
 });
 
 // =========================================================
-// 4. EXPORTAR BASE DE DATOS (EXCEL .XLSX POR HOJAS Y .CSV)
+// 4. EXPORTAR BASE DE DATOS (NATIVO ANDROID DESCARGAS + NOTIFICACIÓN)
 // =========================================================
 const exportModal = document.getElementById("exportModal");
 
@@ -2353,11 +2834,87 @@ document.getElementById("cancelExport").addEventListener("click", () => {
   exportModal.style.display = "none";
 });
 
-document.getElementById("btnDoExportXLSX").addEventListener("click", () => {
-  if (typeof XLSX === "undefined") {
-    return alert("No se pudo cargar el generador de Excel. Verifica tu conexión a internet.");
+async function sendNativeSystemNotification(title, body, id = 101) {
+  const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
+  if (!LocalNotifications) return;
+
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== "granted") {
+      await LocalNotifications.requestPermissions();
+    }
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 150) },
+          smallIcon: "ic_launcher"
+        }
+      ]
+    });
+  } catch (e) {}
+}
+
+async function saveFileToAndroidDownloads(fileName, base64Data, mimeType) {
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  const Filesystem = window.Capacitor?.Plugins?.Filesystem;
+
+  if (isNative && Filesystem) {
+    const notifId = Math.floor(Date.now() % 100000);
+    await sendNativeSystemNotification(
+      "ATENAS • Descargando respaldo",
+      `Guardando ${fileName} en Descargas...`,
+      notifId
+    );
+
+    let savedLocationText = "en la carpeta Descargas";
+    try {
+      await Filesystem.writeFile({
+        path: `Download/${fileName}`,
+        data: base64Data,
+        directory: "EXTERNAL_STORAGE",
+        recursive: true
+      });
+    } catch (err) {
+      await Filesystem.writeFile({
+        path: `ATENAS/${fileName}`,
+        data: base64Data,
+        directory: "DOCUMENTS",
+        recursive: true
+      });
+      savedLocationText = "en Documentos/ATENAS";
+    }
+
+    await sendNativeSystemNotification(
+      "ATENAS • Descarga completada",
+      `${fileName} guardado ${savedLocationText}.`,
+      notifId + 1
+    );
+    return true;
   }
 
+  // Fallback para navegador web en PC
+  const byteCharacters = atob(base64Data);
+  const byteNumbers = new Array(byteCharacters.length);
+  for (let i = 0; i < byteCharacters.length; i++) {
+    byteNumbers[i] = byteCharacters.charCodeAt(i);
+  }
+  const blob = new Blob([new Uint8Array(byteNumbers)], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return false;
+}
+
+function buildWorkbookObject() {
   const voipRows = directoryData
     .filter(d => d.tipo === "VOIP")
     .map(d => ({
@@ -2374,6 +2931,14 @@ document.getElementById("btnDoExportXLSX").addEventListener("click", () => {
       Usuario: d.usuario
     }));
 
+  const cantvRows = directoryData
+    .filter(d => d.tipo === "CANTV")
+    .map(d => ({
+      Extension: d.extension,
+      Departamento: d.departamento,
+      Usuario: d.usuario
+    }));
+
   const wsVoip = XLSX.utils.json_to_sheet(
     voipRows.length ? voipRows : [{ Extension: "", Departamento: "", Usuario: "" }]
   );
@@ -2384,43 +2949,64 @@ document.getElementById("btnDoExportXLSX").addEventListener("click", () => {
   );
   wsBp["!cols"] = [{ wch: 14 }, { wch: 32 }, { wch: 32 }];
 
+  const wsCantv = XLSX.utils.json_to_sheet(
+    cantvRows.length ? cantvRows : [{ Extension: "", Departamento: "", Usuario: "" }]
+  );
+  wsCantv["!cols"] = [{ wch: 14 }, { wch: 32 }, { wch: 32 }];
+
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, wsVoip, "VoIP");
   XLSX.utils.book_append_sheet(workbook, wsBp, "BP250");
-  XLSX.writeFile(workbook, "atenas_corpoelec_falcon.xlsx");
+  XLSX.utils.book_append_sheet(workbook, wsCantv, "CANTV");
+  return workbook;
+}
 
-  exportModal.style.display = "none";
-  showToast("Excel (.xlsx) descargado");
+document.getElementById("btnDoExportXLSX").addEventListener("click", async () => {
+  if (typeof XLSX === "undefined") {
+    return alert("No se pudo cargar el generador de Excel. Verifica tu conexión a internet.");
+  }
+
+  try {
+    const workbook = buildWorkbookObject();
+    const base64Xlsx = XLSX.write(workbook, { bookType: "xlsx", type: "base64" });
+    const fileName = `atenas_corpoelec_falcon_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+    exportModal.style.display = "none";
+    await saveFileToAndroidDownloads(
+      fileName,
+      base64Xlsx,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+  } catch (err) {
+    alert("Error al exportar Excel: " + (err.message || err));
+  }
 });
 
-document.getElementById("btnDoExportCSV").addEventListener("click", () => {
-  const rows = [["Central", "Extension", "Departamento", "Usuario"]];
-  directoryData.forEach(d => {
-    rows.push([
-      d.tipo,
-      d.extension,
-      `"${(d.departamento || "").replace(/"/g, '""')}"`,
-      `"${(d.usuario || "").replace(/"/g, '""')}"`
-    ]);
-  });
+document.getElementById("btnDoExportCSV").addEventListener("click", async () => {
+  try {
+    const rows = [["Central", "Extension", "Departamento", "Usuario"]];
+    directoryData.forEach(d => {
+      rows.push([
+        d.tipo,
+        d.extension,
+        `"${(d.departamento || "").replace(/"/g, '""')}"`,
+        `"${(d.usuario || "").replace(/"/g, '""')}"`
+      ]);
+    });
 
-  const csvString = "\uFEFF" + rows.map(e => e.join(",")).join("\n");
-  const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "atenas_corpoelec_falcon.csv";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+    const csvString = "\uFEFF" + rows.map(e => e.join(",")).join("\n");
+    const base64Csv = btoa(unescape(encodeURIComponent(csvString)));
+    const fileName = `atenas_corpoelec_falcon_${new Date().toISOString().slice(0, 10)}.csv`;
 
-  exportModal.style.display = "none";
-  showToast("Archivo (.csv) descargado");
+    exportModal.style.display = "none";
+    await saveFileToAndroidDownloads(fileName, base64Csv, "text/csv;charset=utf-8;");
+  } catch (err) {
+    alert("Error al exportar CSV: " + (err.message || err));
+  }
 });
 
 // =========================================================
-// 5. IMPORTAR EXCEL POR HOJAS (VoIP y BP250) CON 3 COLUMNAS
+// 5. IMPORTAR EXCEL POR HOJAS (VoIP, BP250 y CANTV) CON 3 COLUMNAS
 // =========================================================
 const importModal = document.getElementById("importModal");
 const fileImportInput = document.getElementById("fileImportInput");
@@ -2448,7 +3034,7 @@ document.getElementById("cancelImport").addEventListener("click", () => {
   importModal.style.display = "none";
 });
 
-document.getElementById("btnDownloadTemplate").addEventListener("click", () => {
+document.getElementById("btnDownloadTemplate").addEventListener("click", async () => {
   if (typeof XLSX === "undefined") {
     return alert("No se pudo cargar el generador de Excel. Verifica tu conexión.");
   }
@@ -2463,17 +3049,30 @@ document.getElementById("btnDownloadTemplate").addEventListener("click", () => {
     { Extension: "4206", Departamento: "SIN CONECTOR", Usuario: "Por revisar" }
   ];
 
+  const sampleCantv = [
+    { Extension: "2511465", Departamento: "CAR OPERADOR", Usuario: "OPERADOR DE GUARDIA" }
+  ];
+
   const wsVoip = XLSX.utils.json_to_sheet(sampleVoip);
   wsVoip["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 26 }];
 
   const wsBp250 = XLSX.utils.json_to_sheet(sampleBp250);
   wsBp250["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 26 }];
 
+  const wsCantv = XLSX.utils.json_to_sheet(sampleCantv);
+  wsCantv["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 26 }];
+
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsVoip, "VoIP");
   XLSX.utils.book_append_sheet(wb, wsBp250, "BP250");
-  XLSX.writeFile(wb, "plantilla_atenas.xlsx");
-  showToast("Plantilla Excel (VoIP / BP250) descargada");
+  XLSX.utils.book_append_sheet(wb, wsCantv, "CANTV");
+
+  const base64Template = XLSX.write(wb, { bookType: "xlsx", type: "base64" });
+  await saveFileToAndroidDownloads(
+    "plantilla_atenas.xlsx",
+    base64Template,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  );
 });
 
 function normalizeColumnKey(key) {
@@ -2488,6 +3087,7 @@ function resolveSheetCentral(sheetName) {
   const clean = normalizeColumnKey(sheetName).replace(/[\s\-_]/g, "");
   if (clean === "VOIP") return "VOIP";
   if (clean === "BP250") return "BP250";
+  if (clean === "CANTV") return "CANTV";
   return null;
 }
 
@@ -2543,7 +3143,7 @@ fileImportInput.addEventListener("change", (e) => {
 
       if (parsed.length === 0) {
         importPreviewBox.style.display = "block";
-        importPreviewBox.innerHTML = `<span style="color:var(--accent-red);font-weight:700;">No se detectaron registros válidos.</span><br>Asegúrate de que el Excel tenga las pestañas <b>VoIP</b> y/o <b>BP250</b> con las columnas exactas: <b>Extension</b>, <b>Departamento</b> y <b>Usuario</b>.`;
+        importPreviewBox.innerHTML = `<span style="color:var(--accent-red);font-weight:700;">No se detectaron registros válidos.</span><br>Asegúrate de que el Excel tenga las pestañas <b>VoIP</b>, <b>BP250</b> y/o <b>CANTV</b> con las columnas: <b>Extension</b>, <b>Departamento</b> y <b>Usuario</b>.`;
         confirmImportBtn.disabled = true;
       } else {
         const existingKeys = new Set(directoryData.map(d => makeUniqueKey(d.tipo, d.extension)));
@@ -2551,11 +3151,12 @@ fileImportInput.addEventListener("change", (e) => {
         const newCount = parsed.length - replaceCount;
         const voipCount = parsed.filter(r => r.tipo === "VOIP").length;
         const bp250Count = parsed.filter(r => r.tipo === "BP250").length;
+        const cantvCount = parsed.filter(r => r.tipo === "CANTV").length;
 
         importPreviewBox.style.display = "block";
         importPreviewBox.innerHTML = `
           <strong>✓ ${parsed.length} extensiones únicas detectadas</strong><br>
-          • Hoja VoIP: <b>${voipCount}</b> • Hoja BP250: <b>${bp250Count}</b><br>
+          • VoIP: <b>${voipCount}</b> • BP250: <b>${bp250Count}</b> • CANTV: <b>${cantvCount}</b><br>
           • A reemplazar (ya existen): <b>${replaceCount}</b><br>
           • Nuevas a crear: <b>${newCount}</b>
         `;
