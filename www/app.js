@@ -1,6 +1,6 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.12.0";
-const APP_BUILD = "Build 2026.18";
+const APP_VERSION = "v3.13.0";
+const APP_BUILD = "Build 2026.19";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
