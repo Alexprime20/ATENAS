@@ -1,8 +1,8 @@
 # 📡 ATENAS — Institutional Telephone Directory (CORPOELEC Falcón)
 
-**ATENAS** (`v3.13.0`) is a cross-platform mobile application built to streamline lookup, external dialing, management, and technical support for internal telephone extensions (**VoIP**, **BP250**, and **CANTV**) at **CORPOELEC Falcón** (*Automation, Information Technology, and Telecommunications Division — ATIT*).
+**ATENAS** (`v3.14.1`) is a cross-platform mobile application built to streamline lookup, external dialing, management, and technical support for internal telephone extensions (**VoIP**, **BP250**, and **CANTV**) at **CORPOELEC Falcón** (*Automation, Information Technology, and Telecommunications Division — ATIT*).
 
-Designed with a minimalist, iOS-inspired interface and custom native Android branding, it combines mandatory staff authentication, privacy-masked biometric lock screens, automatic 3-minute inactivity session lock, first-login confidentiality consent tracking, one-swipe external phone dialing, offline-first local caching, role-aware help & tutorials, native Android downloads with system notifications, OTA/APK auto-updates, and a full administrative dashboard with session auditing.
+Designed with a minimalist, iOS-inspired interface and custom native Android branding, it combines mandatory staff authentication, privacy-masked biometric lock screens, automatic 3-minute inactivity session lock, first-login confidentiality consent tracking, one-swipe external phone dialing, offline-first local caching, role-aware help & tutorials, native Android downloads with system notifications, seamless in-app APK auto-updates with real-time progress tracking, and a full administrative dashboard with session auditing.
 
 ---
 
@@ -28,9 +28,10 @@ Designed with a minimalist, iOS-inspired interface and custom native Android bra
 - **Font Size Scaling (`A` / `A+` / `A++`):** Dynamic typography scaling designed for comfortable reading by older adults.
 - **Password Visibility Toggle:** Automatic show/hide eye button built into all credential inputs.
 
-### 🔄 Over-The-Air / APK Auto-Update System (`v3.13.0`)
-- **Remote Version Checking:** Automatically checks Cloud Firestore (`config/app`) on startup—and manually via **Sidebar → Check for Updates**—comparing local semantic versioning against the latest published release.
-- **In-App Download & Native Installer:** Displays release notes, supports optional or mandatory update enforcement, downloads the latest `.apk` package directly from **GitHub Releases** with native Android system notifications, and launches the Android package installer.
+### 🔄 In-App OTA / APK Auto-Update System (`v3.13.0` – `v3.14.1`)
+- **Remote Version Checking:** Automatically queries Cloud Firestore (`config/app`) on startup—and manually via an iOS-styled **Check for Updates** button in the sidebar—comparing local semantic versioning against the latest published release.
+- **App Store-Style Update Modal (`v3.14.0`):** Features a centered update sheet displaying version comparison badges (`v3.14.0 → v3.14.1`), structured release notes, and support for optional or mandatory update enforcement.
+- **In-App Download with Real-Time Progress & Native Installer (`v3.14.1`):** Downloads the `.apk` binary directly inside the app via `@capacitor/filesystem` with a live animated shimmer progress bar (`0%` → `100%` and megabyte counter), triggers native status-bar notifications, and launches the native Android package installer (`@capacitor-community/file-opener`) without external browser redirects.
 
 ### 🛠️ Administrative Management (Firebase Auth + Cloud Firestore)
 - **Full Extension CRUD with Swipe Actions:** Create, edit (featuring a quick selector for *Available*, *No Connector*, or *Custom Department*), and delete individual records across **VoIP**, **BP250**, and **CANTV**, protected by institutional Firebase authentication.
@@ -44,8 +45,8 @@ Designed with a minimalist, iOS-inspired interface and custom native Android bra
 ---
 
 ## 🛠️ Tech Stack
-- **Frontend:** HTML5, CSS3 (CSS Variables, Flexbox/Grid, Glassmorphism), Vanilla JavaScript (ES6+).
-- **Native Wrapper & Plugins:** Capacitor 8 (Android) + `@capacitor/filesystem@8`, `@capacitor/local-notifications@8`, and `@aparajita/capacitor-biometric-auth`.
+- **Frontend:** HTML5, CSS3 (CSS Variables, Flexbox/Grid, Glassmorphism, Shimmer Animations), Vanilla JavaScript (ES6+).
+- **Native Wrapper & Plugins:** Capacitor 8 (Android) + `@capacitor/filesystem@8`, `@capacitor/local-notifications@8`, `@capacitor-community/file-opener@8`, and `@aparajita/capacitor-biometric-auth`.
 - **Backend & Cloud:** Firebase Authentication REST API & Cloud Firestore REST API (`extensiones`, `personal`, and `config/app` collections with field-scoped security rules).
 - **Spreadsheet Processing:** SheetJS (`xlsx`).
 
@@ -60,8 +61,8 @@ corpodirect-app/
 │       └── AndroidManifest.xml        # Network, biometric, storage, notifications & APK install permissions
 ├── www/
 │   ├── index.html                     # App layout, masked auth gate, consent modal, help & update modals
-│   ├── styles.css                     # Design system, light/dark OLED themes, accordions, and font scaling
-│   ├── app.js                         # Core logic, swipe-to-dial, native exports, auto-update & Firebase sync
+│   ├── styles.css                     # Design system, light/dark OLED themes, progress shimmer & font scaling
+│   ├── app.js                         # Core logic, swipe-to-dial, in-app APK updater & Firebase sync
 │   └── logo-corpoelec.png             # Institutional branding asset
 ├── capacitor.config.json              # Capacitor configuration (ve.gob.corpoelec.falcon.corpodirect)
 ├── package.json                       # Project dependencies and Capacitor plugins
