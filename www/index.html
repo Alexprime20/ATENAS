@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ATENAS — CORPOELEC Falcón</title>
-  <link rel="stylesheet" href="styles.css?v=3.14.0">
+  <link rel="stylesheet" href="styles.css?v=3.14.1">
   <!-- Librería SheetJS para leer y generar archivos Excel (.xlsx / .xls / .csv) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -270,11 +270,11 @@
       <div class="drawer-card-group version-card">
         <div class="version-row">
           <span class="version-label">Versión de la App</span>
-          <span id="appVersionBadge" class="version-pill">v3.14.0</span>
+          <span id="appVersionBadge" class="version-pill">v3.14.1</span>
         </div>
         <div class="version-sub-row" id="buildTriggerRow" style="cursor:pointer;user-select:none;">
           <span>Compilación</span>
-          <span id="appBuildNumber">Build 2026.21</span>
+          <span id="appBuildNumber">Build 2026.22</span>
         </div>
         <div class="drawer-divider"></div>
         <button type="button" id="btnCheckUpdatesManual" class="check-updates-btn">
@@ -441,9 +441,9 @@
         <span class="staff-gate-pill" id="updateMandatoryPill">ACTUALIZACIÓN DISPONIBLE</span>
         <h3>Nueva Versión de ATENAS</h3>
         <div class="update-version-compare">
-          <span class="ver-old" id="updateCurrentVerText">v3.14.0</span>
+          <span class="ver-old" id="updateCurrentVerText">v3.14.1</span>
           <span class="ver-arrow">→</span>
-          <span class="ver-new" id="updateLatestVerText">v3.14.1</span>
+          <span class="ver-new" id="updateLatestVerText">v3.15.0</span>
         </div>
         <div class="update-notes-card">
           <span class="update-notes-header">Novedades de esta versión</span>
@@ -452,10 +452,17 @@
           </div>
         </div>
         <div id="updateProgressWrap" class="update-progress-wrap" style="display:none;">
-          <div class="update-progress-track">
-            <div id="updateProgressBar" class="update-progress-fill indeterminate"></div>
+          <div class="update-progress-top">
+            <span id="updateProgressLabel" class="update-progress-label">Conectando con servidor...</span>
+            <span id="updateProgressPct" class="update-progress-pct">0%</span>
           </div>
-          <span id="updateProgressLabel" class="update-progress-label">Descargando paquete APK...</span>
+          <div class="update-progress-track">
+            <div id="updateProgressBar" class="update-progress-fill"></div>
+          </div>
+          <div class="update-progress-bottom">
+            <span id="updateProgressBytes">0.0 MB</span>
+            <span id="updateProgressState">Descarga segura HTTPS</span>
+          </div>
         </div>
         <div class="modal-actions">
           <button type="button" id="btnLaterUpdate" class="btn-secondary">Más tarde</button>
@@ -766,6 +773,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3.14.0"></script>
+  <script src="app.js?v=3.14.1"></script>
 </body>
 </html>

@@ -2058,47 +2058,94 @@ mark.hl {
 
 .update-progress-wrap {
   width: 100%;
-  background: rgba(0, 122, 255, 0.08);
-  border: 1px solid rgba(0, 122, 255, 0.2);
-  border-radius: 14px;
-  padding: 11px 13px;
+  background: var(--bg-canvas);
+  border: 1px solid rgba(0, 122, 255, 0.25);
+  border-radius: 16px;
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.update-progress-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-progress-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-progress-pct {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--accent-blue);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .update-progress-track {
   width: 100%;
-  height: 7px;
+  height: 10px;
   background: var(--bg-surface-secondary);
   border-radius: 999px;
   overflow: hidden;
+  position: relative;
 }
 
-@keyframes indeterminateSlide {
-  0% { transform: translateX(-100%); width: 45%; }
-  50% { transform: translateX(65%); width: 55%; }
-  100% { transform: translateX(220%); width: 45%; }
+@keyframes progressShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
 }
 
 .update-progress-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, var(--accent-blue), var(--accent-green));
+  background: linear-gradient(90deg, var(--accent-blue), #38bdf8, var(--accent-green));
   border-radius: 999px;
-  transition: width 0.25s ease;
+  position: relative;
+  overflow: hidden;
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
 }
 
-.update-progress-fill.indeterminate {
-  width: 45%;
-  animation: indeterminateSlide 1.3s infinite ease-in-out;
+.update-progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  animation: progressShimmer 1.25s infinite linear;
 }
 
-.update-progress-label {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--accent-blue);
-  text-align: center;
+.update-progress-fill.completed {
+  background: var(--accent-green);
+}
+
+.update-progress-fill.completed::after {
+  display: none;
+}
+
+.update-progress-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10.8px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .update-modal-card .modal-actions {

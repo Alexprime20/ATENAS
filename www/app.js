@@ -1,6 +1,6 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.14.0";
-const APP_BUILD = "Build 2026.21";
+const APP_VERSION = "v3.14.1";
+const APP_BUILD = "Build 2026.22";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
@@ -412,17 +412,26 @@ if (btnStartUpdate) {
     const apkUrl = remoteUpdateInfo.apkUrl;
     const targetVer = remoteUpdateInfo.latestVersion || "nueva";
     const fileName = `ATENAS-${targetVer}.apk`;
+
     const progressBar = document.getElementById("updateProgressBar");
+    const progressPct = document.getElementById("updateProgressPct");
+    const progressBytes = document.getElementById("updateProgressBytes");
+    const progressState = document.getElementById("updateProgressState");
+
+    const formatMB = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
     btnStartUpdate.disabled = true;
     btnStartUpdate.textContent = "Descargando...";
     if (btnLaterUpdate) btnLaterUpdate.disabled = true;
     if (updateProgressWrap) updateProgressWrap.style.display = "flex";
     if (progressBar) {
-      progressBar.classList.add("indeterminate");
-      progressBar.style.width = "45%";
+      progressBar.classList.remove("completed");
+      progressBar.style.width = "4%";
     }
-    if (updateProgressLabel) updateProgressLabel.textContent = `Descargando ${fileName} dentro de ATENAS...`;
+    if (progressPct) progressPct.textContent = "4%";
+    if (progressBytes) progressBytes.textContent = "0.0 MB";
+    if (progressState) progressState.textContent = "Conectando...";
+    if (updateProgressLabel) updateProgressLabel.textContent = `Descargando ${fileName}...`;
 
     const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
     const Filesystem = window.Capacitor?.Plugins?.Filesystem;
@@ -440,12 +449,28 @@ if (btnStartUpdate) {
 
         if (typeof Filesystem.addListener === "function") {
           progressListener = await Filesystem.addListener("progress", (status) => {
-            if (status && status.contentLength > 0 && progressBar && updateProgressLabel) {
-              const pct = Math.min(100, Math.round((status.bytes / status.contentLength) * 100));
-              progressBar.classList.remove("indeterminate");
-              progressBar.style.width = `${pct}%`;
-              updateProgressLabel.textContent = `Descargando actualización: ${pct}%`;
+            if (!status) return;
+            const downloaded = Number(status.bytes || 0);
+            const total = Number(status.contentLength || 0);
+
+            let pct = 5;
+            if (total > 0) {
+              pct = Math.min(99, Math.max(5, Math.round((downloaded / total) * 100)));
+              if (progressBytes) {
+                progressBytes.textContent = `${formatMB(downloaded)} / ${formatMB(total)}`;
+              }
+            } else if (downloaded > 0) {
+              // Curva progresiva fluida cuando el CDN no envía Content-Length (estimado ~6.5 MB)
+              const estimatedTotal = Math.max(downloaded * 1.15, 6.5 * 1024 * 1024);
+              pct = Math.min(96, Math.max(6, Math.round((downloaded / estimatedTotal) * 100)));
+              if (progressBytes) {
+                progressBytes.textContent = `${formatMB(downloaded)} descargados`;
+              }
             }
+
+            if (progressBar) progressBar.style.width = `${pct}%`;
+            if (progressPct) progressPct.textContent = `${pct}%`;
+            if (progressState) progressState.textContent = "Descargando paquete...";
           });
         }
 
@@ -456,10 +481,13 @@ if (btnStartUpdate) {
           progress: true
         });
 
+        // Estado 100% completado antes de abrir el instalador Android
         if (progressBar) {
-          progressBar.classList.remove("indeterminate");
           progressBar.style.width = "100%";
+          progressBar.classList.add("completed");
         }
+        if (progressPct) progressPct.textContent = "100%";
+        if (progressState) progressState.textContent = "¡Descarga completa!";
         if (updateProgressLabel) {
           updateProgressLabel.textContent = "Abriendo instalador del sistema...";
         }
@@ -469,6 +497,8 @@ if (btnStartUpdate) {
           "Confirma la instalación en pantalla.",
           notifId + 1
         );
+
+        await new Promise(resolve => setTimeout(resolve, 450));
 
         const fileUri = dlResult?.path || "";
         if (fileUri && FileOpener && typeof FileOpener.open === "function") {
