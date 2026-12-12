@@ -1,6 +1,6 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.13.0";
-const APP_BUILD = "Build 2026.19";
+const APP_VERSION = "v3.13.1";
+const APP_BUILD = "Build 2026.20";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
@@ -348,6 +348,8 @@ function openUpdatePromptModal(info) {
 }
 
 async function checkForAppUpdates(manualTrigger = false) {
+  const btnLabel = document.getElementById("btnCheckUpdatesLabel");
+
   if (!navigator.onLine) {
     if (manualTrigger) showToast("Sin conexión a internet para buscar actualizaciones");
     return;
@@ -355,7 +357,8 @@ async function checkForAppUpdates(manualTrigger = false) {
 
   if (manualTrigger && btnCheckUpdatesManual) {
     btnCheckUpdatesManual.disabled = true;
-    btnCheckUpdatesManual.textContent = "Buscando actualizaciones...";
+    btnCheckUpdatesManual.classList.add("checking");
+    if (btnLabel) btnLabel.textContent = "Verificando versión...";
   }
 
   try {
@@ -383,7 +386,8 @@ async function checkForAppUpdates(manualTrigger = false) {
   } finally {
     if (manualTrigger && btnCheckUpdatesManual) {
       btnCheckUpdatesManual.disabled = false;
-      btnCheckUpdatesManual.textContent = "↻ Buscar actualizaciones";
+      btnCheckUpdatesManual.classList.remove("checking");
+      if (btnLabel) btnLabel.textContent = "Buscar actualizaciones";
     }
   }
 }
@@ -443,7 +447,6 @@ if (btnStartUpdate) {
           notifId + 1
         );
 
-        // Intentar abrir el instalador nativo si existe plugin o abrir URI/descarga directa
         const fileUri = dlResult?.path || "";
         if (fileUri && window.Capacitor?.Plugins?.FileOpener?.open) {
           await window.Capacitor.Plugins.FileOpener.open({
@@ -451,11 +454,9 @@ if (btnStartUpdate) {
             contentType: "application/vnd.android.package-archive"
           });
         } else {
-          // Respaldo universal Android: abre descarga directa del APK en el gestor del sistema
           window.open(apkUrl, "_system");
         }
       } catch (err) {
-        // Si la descarga interna falla por red o permisos, abre enlace directo en navegador del sistema
         window.open(apkUrl, "_system");
       } finally {
         btnStartUpdate.disabled = false;
@@ -464,7 +465,6 @@ if (btnStartUpdate) {
         if (updateProgressWrap) updateProgressWrap.style.display = "none";
       }
     } else {
-      // Navegador web o entorno sin downloadFile nativo
       window.open(apkUrl, "_blank");
       btnStartUpdate.disabled = false;
       btnStartUpdate.textContent = "Actualizar Ahora";
@@ -1756,7 +1756,7 @@ const USER_FAQ_ITEMS = [
   },
   {
     q: "¿Cómo actualizo ATENAS cuando sale una nueva versión?",
-    a: "La app te avisará automáticamente al abrirla si existe una versión nueva. También puedes ir al menú lateral (<strong>☰</strong>) y tocar <strong>↻ Buscar actualizaciones</strong> para descargar e instalar el paquete más reciente."
+    a: "La app te avisará automáticamente al abrirla si existe una versión nueva. También puedes ir al menú lateral (<strong>☰</strong>) y tocar <strong>Buscar actualizaciones</strong> para descargar e instalar el paquete más reciente."
   }
 ];
 
