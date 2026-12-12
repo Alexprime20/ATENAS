@@ -1,6 +1,6 @@
 // Control de versión centralizado
-const APP_VERSION = "v3.13.1";
-const APP_BUILD = "Build 2026.20";
+const APP_VERSION = "v3.14.0";
+const APP_BUILD = "Build 2026.21";
 const CACHE_KEY = "atenas_directory_cache_v1";
 const WORKERS_CACHE_KEY = "atenas_workers_cache_v1";
 const STAFF_BIO_CRED_KEY = "atenas_staff_bio_cred_v1";
@@ -291,7 +291,7 @@ function makeUniqueKey(tipo, extension) {
 }
 
 // =========================================================
-// AUTO-ACTUALIZACIÓN (FIRESTORE config/app + GITHUB RELEASES)
+// AUTO-ACTUALIZACIÓN (FIRESTORE config/app + INSTALADOR NATIVO)
 // =========================================================
 const appUpdateModal = document.getElementById("appUpdateModal");
 const updateMandatoryPill = document.getElementById("updateMandatoryPill");
@@ -412,17 +412,24 @@ if (btnStartUpdate) {
     const apkUrl = remoteUpdateInfo.apkUrl;
     const targetVer = remoteUpdateInfo.latestVersion || "nueva";
     const fileName = `ATENAS-${targetVer}.apk`;
+    const progressBar = document.getElementById("updateProgressBar");
 
     btnStartUpdate.disabled = true;
     btnStartUpdate.textContent = "Descargando...";
     if (btnLaterUpdate) btnLaterUpdate.disabled = true;
     if (updateProgressWrap) updateProgressWrap.style.display = "flex";
-    if (updateProgressLabel) updateProgressLabel.textContent = `Descargando ${fileName}...`;
+    if (progressBar) {
+      progressBar.classList.add("indeterminate");
+      progressBar.style.width = "45%";
+    }
+    if (updateProgressLabel) updateProgressLabel.textContent = `Descargando ${fileName} dentro de ATENAS...`;
 
     const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
     const Filesystem = window.Capacitor?.Plugins?.Filesystem;
+    const FileOpener = window.Capacitor?.Plugins?.FileOpener;
 
     if (isNative && Filesystem && typeof Filesystem.downloadFile === "function") {
+      let progressListener = null;
       try {
         const notifId = Math.floor(Date.now() % 100000);
         await sendNativeSystemNotification(
@@ -431,36 +438,56 @@ if (btnStartUpdate) {
           notifId
         );
 
+        if (typeof Filesystem.addListener === "function") {
+          progressListener = await Filesystem.addListener("progress", (status) => {
+            if (status && status.contentLength > 0 && progressBar && updateProgressLabel) {
+              const pct = Math.min(100, Math.round((status.bytes / status.contentLength) * 100));
+              progressBar.classList.remove("indeterminate");
+              progressBar.style.width = `${pct}%`;
+              updateProgressLabel.textContent = `Descargando actualización: ${pct}%`;
+            }
+          });
+        }
+
         const dlResult = await Filesystem.downloadFile({
           url: apkUrl,
           path: fileName,
-          directory: "CACHE"
+          directory: "CACHE",
+          progress: true
         });
 
+        if (progressBar) {
+          progressBar.classList.remove("indeterminate");
+          progressBar.style.width = "100%";
+        }
         if (updateProgressLabel) {
-          updateProgressLabel.textContent = "Abriendo instalador de Android...";
+          updateProgressLabel.textContent = "Abriendo instalador del sistema...";
         }
 
         await sendNativeSystemNotification(
           `ATENAS ${targetVer} • Lista para instalar`,
-          "Toca para completar la instalación en tu teléfono.",
+          "Confirma la instalación en pantalla.",
           notifId + 1
         );
 
         const fileUri = dlResult?.path || "";
-        if (fileUri && window.Capacitor?.Plugins?.FileOpener?.open) {
-          await window.Capacitor.Plugins.FileOpener.open({
+        if (fileUri && FileOpener && typeof FileOpener.open === "function") {
+          await FileOpener.open({
             filePath: fileUri,
-            contentType: "application/vnd.android.package-archive"
+            contentType: "application/vnd.android.package-archive",
+            openWithDefault: true
           });
         } else {
-          window.open(apkUrl, "_system");
+          alert("El plugin instalador no respondió. Revisa que hayas ejecutado 'npx cap sync android'.");
         }
       } catch (err) {
-        window.open(apkUrl, "_system");
+        alert("No se pudo descargar la actualización: " + (err?.message || "Verifica tu conexión"));
       } finally {
+        if (progressListener && typeof progressListener.remove === "function") {
+          progressListener.remove().catch(() => {});
+        }
         btnStartUpdate.disabled = false;
-        btnStartUpdate.textContent = "Reintentar Descarga";
+        btnStartUpdate.textContent = "Actualizar Ahora";
         if (btnLaterUpdate) btnLaterUpdate.disabled = false;
         if (updateProgressWrap) updateProgressWrap.style.display = "none";
       }
@@ -1756,7 +1783,7 @@ const USER_FAQ_ITEMS = [
   },
   {
     q: "¿Cómo actualizo ATENAS cuando sale una nueva versión?",
-    a: "La app te avisará automáticamente al abrirla si existe una versión nueva. También puedes ir al menú lateral (<strong>☰</strong>) y tocar <strong>Buscar actualizaciones</strong> para descargar e instalar el paquete más reciente."
+    a: "La app te avisará automáticamente al abrirla si existe una versión nueva. También puedes ir al menú lateral (<strong>☰</strong>) y tocar <strong>Buscar actualizaciones</strong> para descargar e instalar el paquete más reciente sin salir de la aplicación."
   }
 ];
 
